@@ -83,6 +83,17 @@ The first time, log in once in the private config directory (it is not your
 CLAUDE_CONFIG_DIR="$HOME/.local/state/tmex_agents/claude" claude auth login
 ```
 
+Defaults:
+
+- **One shared config directory.** Agents that pass no `config_dir:` share
+  `$XDG_STATE_HOME/tmex_agents/claude` (else `~/.local/state/tmex_agents/claude`),
+  which holds the login and every session file. Pass `config_dir:` for a
+  separate directory; each needs its own login, because copying a logged-in
+  directory does not carry the login on macOS.
+- **Folder trust is preseeded.** `trust: :preseed` writes trust for `cwd`
+  into the private config directory, so the trust dialog never shows. With
+  `trust: :dialog` the agent blocks on the dialog until a person answers.
+
 ## Why drive the TUI
 
 Both CLIs also have structured modes (`claude -p`, stream-json, `codex exec`,

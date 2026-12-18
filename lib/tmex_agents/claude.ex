@@ -18,8 +18,9 @@ defmodule TmexAgents.Claude do
     * `:session_id` - a UUID; default: generated. `:resume` - a session id to resume.
     * `:config_dir` - the private `CLAUDE_CONFIG_DIR`. Default:
       `$XDG_STATE_HOME/tmex_agents/claude` (else `~/.local/state/tmex_agents/claude`).
-      Never the user's `~/.claude`; log in there once with
-      `CLAUDE_CONFIG_DIR=<dir> claude auth login`, or pass credentials in `:env`.
+      Shared by every agent that does not pass one. Never the user's `~/.claude`;
+      log in there once with `CLAUDE_CONFIG_DIR=<dir> claude auth login`, or pass
+      credentials in `:env`. A separate directory needs its own login.
     * `:trust` - `:preseed` (default) writes onboarding and folder trust for
       `cwd` into the private config; `:dialog` writes onboarding only, so a
       trust dialog blocks the agent until someone answers it.
