@@ -6,6 +6,7 @@ defmodule TmexAgents.Application do
   def start(_type, _args) do
     children = [
       {Registry, keys: :unique, name: TmexAgents.Registry},
+      {Task.Supervisor, name: TmexAgents.TaskSupervisor},
       {DynamicSupervisor, name: TmexAgents.BridgeSupervisor, strategy: :one_for_one},
       {DynamicSupervisor, name: TmexAgents.AgentSupervisor, strategy: :one_for_one}
     ]
