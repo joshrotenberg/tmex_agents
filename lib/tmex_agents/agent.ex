@@ -23,6 +23,7 @@ defmodule TmexAgents.Agent do
 
   @tick_ms 200
   @settle_end_ms 400
+  @stop_hold_ms 1_000
   @keep_turns 20
 
   @doc false
@@ -76,7 +77,7 @@ defmodule TmexAgents.Agent do
         last_activity: now,
         stable_ready: nil,
         exit: nil,
-        tmeta: %{texts: [], end: nil, delivered?: false}
+        tmeta: %{texts: [], end: nil, stop: nil, delivered?: false}
       }
 
       state =
@@ -462,10 +463,22 @@ defmodule TmexAgents.Agent do
     end
   end
 
+  # The Stop hook usually arrives before the end record is in the file. Read
+  # the file first so text events and usage land before the result; if the
+  # end record is still missing, hold the result briefly (settle_end).
   defp apply_event(s, %Event{type: :stop, data: d}) do
     case s.turn do
-      %Turn{status: st} when st in [:running, :submitted] -> finish(s, :completed, d.text)
-      _ -> s
+      %Turn{status: st} when st in [:running, :submitted] ->
+        s = read_file(s)
+
+        cond do
+          s.turn == nil -> s
+          s.tmeta.end != nil -> finish(s, :completed, d.text)
+          true -> put_meta(s, :stop, {d.text, now()})
+        end
+
+      _ ->
+        s
     end
   end
 
@@ -525,7 +538,8 @@ defmodule TmexAgents.Agent do
       started_at: now()
     }
 
-    {%{s | turn: t, next_id: id + 1, tmeta: %{texts: [], end: nil, delivered?: false}}, id}
+    {%{s | turn: t, next_id: id + 1, tmeta: %{texts: [], end: nil, stop: nil, delivered?: false}},
+     id}
   end
 
   defp put_turn(s, t), do: %{s | turn: t}
@@ -635,6 +649,12 @@ defmodule TmexAgents.Agent do
 
   # An end record ends the turn once the file has been quiet for a moment,
   # unless the Stop hook ended it first (C6 "hold the end briefly").
+  defp settle_end(%{turn: %Turn{}, tmeta: %{stop: {text, at}}} = s) do
+    if s.tmeta.end != nil or now() - at >= @stop_hold_ms,
+      do: finish(s, :completed, text),
+      else: s
+  end
+
   defp settle_end(%{turn: %Turn{}} = s) do
     case s.tmeta.end do
       {mid, _usage, at} ->

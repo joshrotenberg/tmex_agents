@@ -63,9 +63,15 @@ defmodule TmexAgents.ClaudeLiveTest do
 
     assert length(terminal) == 1
 
+    # Text and usage from the session file land before the result.
+    types = Enum.map(events, & &1.type)
+    assert :text in types
+    assert Enum.find_index(types, &(&1 == :text)) < Enum.find_index(types, &(&1 == :result))
+
     case done.status do
       :completed ->
         assert done.text =~ ~r/pong/i
+        assert is_map(done.usage)
 
       :failed ->
         flunk("""
