@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tmux ${{ matrix.tmux }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        tmux: ["3.8"]
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache tmux build
+        id: tmux-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tmux-${{ matrix.tmux }}
+          key: tmux-${{ runner.os }}-${{ matrix.tmux }}-v1
+
+      - name: Build tmux ${{ matrix.tmux }}
+        if: steps.tmux-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libncurses-dev bison pkg-config
+          curl -fsSL -o tmux.tar.gz \
+            "https://github.com/tmux/tmux/releases/download/${{ matrix.tmux }}/tmux-${{ matrix.tmux }}.tar.gz"
+          tar xzf tmux.tar.gz
+          cd "tmux-${{ matrix.tmux }}"
+          ./configure --prefix="$HOME/tmux-${{ matrix.tmux }}"
+          make -j"$(nproc)"
+          make install
+
+      - name: Runtime libraries
+        if: steps.tmux-cache.outputs.cache-hit == 'true'
+        run: sudo apt-get update && sudo apt-get install -y libevent-core-2.1-7t64 libncurses6
+
+      - name: Put tmux on PATH
+        run: echo "$HOME/tmux-${{ matrix.tmux }}/bin" >> "$GITHUB_PATH"
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.18"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+
+      - run: tmux -V
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors

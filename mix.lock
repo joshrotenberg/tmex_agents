@@ -1,0 +1,4 @@
+%{
+  "forcola": {:hex, :forcola, "0.13.0", "2b2043f0cb9132071879aa20ccf71c3b5df3e3608ecbc164c09d546adb9f319a", [:mix], [], "hexpm", "6cb62da9175b491b1ccf229f097a8718e85fe03f096462d4dbb29c77ebf1e36b"},
+  "tmex": {:git, "https://github.com/joshrotenberg/tmex.git", "2ded30298088b1192bc22df2100f59a1ae088183", [branch: "main"]},
+}
