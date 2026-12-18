@@ -51,8 +51,14 @@ defmodule TmexAgents.Hooks.Bridge do
     Path.join(info.dir, "agents-#{tag}.sock")
   end
 
+  # The name is registered before init/1 runs, so two agents starting on the
+  # same server at once get one bridge: the loser sees :already_started and
+  # never reaches init/1, which would remove the winner's socket file.
   @doc false
-  def start_link(info), do: GenServer.start_link(__MODULE__, info)
+  def start_link(info) do
+    name = {:via, Registry, {TmexAgents.Registry, {:bridge, info.socket}, socket_path(info)}}
+    GenServer.start_link(__MODULE__, info, name: name)
+  end
 
   @impl true
   def init(info) do
@@ -63,8 +69,7 @@ defmodule TmexAgents.Hooks.Bridge do
 
     with :ok <- Tmex.Server.check_socket_length(path),
          {:ok, listen} <- :gen_tcp.listen(0, opts),
-         :ok <- File.chmod(path, 0o600),
-         {:ok, _} <- Registry.register(TmexAgents.Registry, {:bridge, info.socket}, path) do
+         :ok <- File.chmod(path, 0o600) do
       me = self()
       acceptor = spawn_link(fn -> accept_loop(listen, me) end)
       {:ok, %{path: path, listen: listen, acceptor: acceptor}}

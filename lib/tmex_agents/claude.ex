@@ -180,10 +180,19 @@ defmodule TmexAgents.Claude do
   @doc """
   Merge onboarding (and, with `trust: :preseed`, folder trust for `realpath`)
   into `<config_dir>/.claude.json`, keeping other keys, by an atomic rename.
+
+  Agents that share a config directory preseed under one lock per file, so
+  two agents starting at once in different folders both keep their trust.
   """
   @spec preseed(Path.t(), Path.t(), :preseed | :dialog) :: :ok | {:error, term()}
   def preseed(config_dir, realpath, trust) do
     file = Path.join(config_dir, ".claude.json")
+    :global.trans({{__MODULE__, :preseed, file}, self()}, fn ->
+      merge_preseed(file, realpath, trust)
+    end)
+  end
+
+  defp merge_preseed(file, realpath, trust) do
 
     current =
       with {:ok, bin} <- File.read(file),

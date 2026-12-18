@@ -21,6 +21,23 @@ defmodule TmexAgents.AgentTest do
     assert Enum.any?(evs, &(&1.type == :text and &1.data.text == "echo: hello there"))
   end
 
+  test "agents starting at once on one server share one live bridge", ctx do
+    info = Tmex.Server.info(ctx.server)
+
+    paths =
+      1..8
+      |> Enum.map(fn _ -> Task.async(fn -> TmexAgents.Hooks.Bridge.ensure(info) end) end)
+      |> Enum.map(&Task.await/1)
+
+    assert [{:ok, path}] = Enum.uniq(paths)
+    assert {:ok, %File.Stat{type: :other}} = File.stat(path)
+
+    a = start_fake(ctx, prompt: "after the race")
+
+    assert {:ok, %Turn{status: :completed, text: "echo: after the race"}} =
+             TmexAgents.await(a, timeout: 10_000)
+  end
+
   test "first prompt from argv needs no typing", ctx do
     a = start_fake(ctx, prompt: "from argv")
 

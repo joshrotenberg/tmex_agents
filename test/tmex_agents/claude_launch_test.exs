@@ -136,6 +136,19 @@ defmodule TmexAgents.ClaudeLaunchTest do
     assert m["projects"][l.realpath]["hasTrustDialogAccepted"] == true
   end
 
+  test "concurrent preseeds into one config directory keep every folder's trust", ctx do
+    cfg = Path.join(ctx.root, "cfg")
+    File.mkdir_p!(cfg)
+    folders = for i <- 1..20, do: "/work/folder-#{i}"
+
+    folders
+    |> Enum.map(&Task.async(fn -> Claude.preseed(cfg, &1, :preseed) end))
+    |> Enum.each(fn t -> assert Task.await(t) == :ok end)
+
+    m = Path.join(cfg, ".claude.json") |> File.read!() |> JSON.decode!()
+    for f <- folders, do: assert(m["projects"][f]["hasTrustDialogAccepted"] == true)
+  end
+
   test "trust: :dialog does not write folder trust", ctx do
     {:ok, l} = launch(ctx, trust: :dialog)
     m = Path.join([ctx.root, "cfg", ".claude.json"]) |> File.read!() |> JSON.decode!()
