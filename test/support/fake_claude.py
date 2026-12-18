@@ -134,13 +134,18 @@ def finish():
             except Exception:
                 pass
         answer = "permission: " + decision
+    if kind == "dialog":
+        # Draw the dialog before the turn ends, so the next send sees it
+        # however slowly the host runs.
+        dialog = True
+        transcript.append("⏺ " + answer)
+        draw()
+        transcript.pop()
     mid = "msg_" + uuid.uuid4().hex[:12]
     record({"type": "assistant", "message": {"id": mid, "model": "fake", "role": "assistant", "content": [{"type": "text", "text": answer}], "stop_reason": "end_turn", "usage": {"output_tokens": 3}}})
     transcript.append("⏺ " + answer)
     if kind != "nohook":
         hook("Stop", {"last_assistant_message": answer})
-    if kind == "dialog":
-        dialog = True
 
 def interrupt():
     global busy
