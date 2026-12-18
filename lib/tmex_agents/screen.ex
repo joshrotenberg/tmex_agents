@@ -22,7 +22,15 @@ defmodule TmexAgents.Screen do
   of 2 is not read as dim.
   """
   @spec cells(String.t()) :: [{String.t(), boolean()}]
-  def cells(row), do: cells(row, false, [])
+  def cells(row),
+    do: row |> attr_cells() |> Enum.map(fn {g, a} -> {g, MapSet.member?(a, :dim)} end)
+
+  @doc """
+  The row as `{grapheme, attrs}` cells, where attrs is a set of `:dim` and
+  `:inverse` (SGR 7, how the cursor cell is drawn).
+  """
+  @spec attr_cells(String.t()) :: [{String.t(), MapSet.t()}]
+  def attr_cells(row), do: cells(row, MapSet.new(), [])
 
   defp cells(<<>>, _dim, acc), do: Enum.reverse(acc)
 
@@ -48,7 +56,7 @@ defmodule TmexAgents.Screen do
     end
   end
 
-  defp sgr("", _dim), do: false
+  defp sgr("", _dim), do: MapSet.new()
 
   defp sgr(params, dim) do
     params
@@ -61,22 +69,29 @@ defmodule TmexAgents.Screen do
     |> walk(dim)
   end
 
-  defp walk([], dim), do: dim
-  defp walk([0 | rest], _), do: walk(rest, false)
-  defp walk([2 | rest], _), do: walk(rest, true)
-  defp walk([22 | rest], _), do: walk(rest, false)
+  defp walk([], a), do: a
+  defp walk([0 | rest], _), do: walk(rest, MapSet.new())
+  defp walk([2 | rest], a), do: walk(rest, MapSet.put(a, :dim))
+  defp walk([22 | rest], a), do: walk(rest, MapSet.delete(a, :dim))
+  defp walk([7 | rest], a), do: walk(rest, MapSet.put(a, :inverse))
+  defp walk([27 | rest], a), do: walk(rest, MapSet.delete(a, :inverse))
   defp walk([c, 5, _ | rest], dim) when c in [38, 48, 58], do: walk(rest, dim)
   defp walk([c, 2, _, _, _ | rest], dim) when c in [38, 48, 58], do: walk(rest, dim)
   defp walk([_ | rest], dim), do: walk(rest, dim)
 
   @doc """
   True when every non-blank cell from column `from` on is dim and there is
-  at least one. A ghost suggestion or placeholder in a composer reads so.
+  at least one. Inverse cells (the cursor) are ignored. A ghost suggestion or placeholder in a composer reads so.
   """
   @spec dim_after?(String.t(), non_neg_integer()) :: boolean()
   def dim_after?(row, from) do
-    tail = row |> cells() |> Enum.drop(from) |> Enum.reject(fn {g, _} -> blank?(g) end)
-    tail != [] and Enum.all?(tail, fn {_, dim} -> dim end)
+    tail =
+      row
+      |> attr_cells()
+      |> Enum.drop(from)
+      |> Enum.reject(fn {g, a} -> blank?(g) or MapSet.member?(a, :inverse) end)
+
+    tail != [] and Enum.all?(tail, fn {_, a} -> MapSet.member?(a, :dim) end)
   end
 
   @doc "True for space, no-break space and empty."

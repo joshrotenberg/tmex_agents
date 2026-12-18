@@ -93,7 +93,8 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  defp hook_client do
+  @doc false
+  def hook_client do
     script = Application.app_dir(:tmex_agents, "priv/hook_client.escript")
 
     case System.find_executable("escript") do
@@ -102,7 +103,8 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  defp spawn_pane(info, launch, opts) do
+  @doc false
+  def spawn_pane(info, launch, opts) do
     argv = ["/usr/bin/env"] ++ Enum.flat_map(launch.unset, &["-u", &1]) ++ launch.argv
     spawn_opts = [cwd: launch.cwd, env: launch.env] ++ Keyword.take(opts, [:size, :log, :session])
     Tmex.spawn(info, argv, spawn_opts)

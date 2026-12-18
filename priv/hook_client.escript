@@ -23,7 +23,7 @@ main([Sock, Token, Event]) ->
             ok = gen_tcp:send(S, Msg),
             case gen_tcp:recv(S, 0, 610000) of
                 {ok, Bin} ->
-                    case catch binary_to_term(Bin, [safe]) of
+                    case decode(Bin) of
                         {reply, Out} when is_binary(Out) -> io:put_chars(standard_io, Out);
                         _ -> ok
                     end;
@@ -37,6 +37,11 @@ main([Sock, Token, Event]) ->
     halt(0);
 main(_) ->
     halt(0).
+
+decode(Bin) ->
+    try binary_to_term(Bin, [safe])
+    catch _:_ -> error
+    end.
 
 read_all(Acc) ->
     case io:get_chars(standard_io, "", 65536) of

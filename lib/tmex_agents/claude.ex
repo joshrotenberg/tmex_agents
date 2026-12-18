@@ -244,7 +244,12 @@ defmodule TmexAgents.Claude do
         {ev, [%{"hooks" => [%{"type" => "command", "command" => cmd, "timeout" => timeout}]}]}
       end)
 
-    settings = Map.merge(Keyword.get(opts, :settings, %{}), %{"hooks" => hooks})
+    extra = Keyword.get(opts, :settings, %{})
+    # Caller hooks run alongside ours.
+    hooks =
+      Map.merge(Map.get(extra, "hooks", %{}), hooks, fn _ev, theirs, ours -> theirs ++ ours end)
+
+    settings = Map.put(extra, "hooks", hooks)
     file = Path.join(bridge.dir, "settings.json")
 
     with :ok <- File.write(file, JSON.encode!(settings)),
@@ -391,17 +396,23 @@ defmodule TmexAgents.Claude do
     indexed
     |> Enum.reverse()
     |> Enum.find_value(fn {row, i} ->
-      if String.starts_with?(row, "❯") and rule_near?(rows, i, -2..-1//1) and
-           rule_near?(rows, i, 1..2//1, n),
-         do: i
+      if String.starts_with?(row, "❯") and rule_above?(rows, i) and rule_below?(rows, i, n),
+        do: i
     end)
   end
 
-  defp rule_near?(rows, i, range, n \\ nil) do
-    Enum.any?(range, fn d ->
-      j = i + d
-      j >= 0 and (n == nil or j < n) and Screen.rule?(Enum.at(rows, j, ""))
-    end)
+  defp rule_above?(rows, i) do
+    Enum.any?([i - 1, i - 2], fn j -> j >= 0 and Screen.rule?(Enum.at(rows, j)) end)
+  end
+
+  # Below the ❯ row: indented continuation rows of a multi-line draft, then
+  # the closing rule.
+  defp rule_below?(rows, i, n) do
+    rows
+    |> Enum.slice((i + 1)..min(i + 40, n - 1)//1)
+    |> Enum.drop_while(&String.starts_with?(&1, "  "))
+    |> List.first()
+    |> then(&(&1 != nil and Screen.rule?(&1)))
   end
 
   defp composer_state(rows, raw, i) do
@@ -525,7 +536,7 @@ defmodule TmexAgents.Claude do
   defp permission?(region) do
     Enum.any?(region, &Regex.match?(~r/^\s*Do you want to/, &1)) and
       Enum.any?(region, &Regex.match?(~r/^\s*(❯\s*)?1\. Yes/u, &1)) and
-      Enum.any?(region, &String.contains?(&1, "Esc to cancel"))
+      Enum.any?(region, &String.contains?(String.downcase(&1), "esc to cancel"))
   end
 
   defp permission_title(region) do
@@ -625,7 +636,9 @@ defmodule TmexAgents.Claude do
   end
 
   defp record(%{"type" => "assistant", "message" => %{} = m} = r) do
-    if m["model"] == "<synthetic>" do
+    # CC writes its own errors as synthetic assistant rows with
+    # isApiErrorMessage (C6); other synthetic rows are not answers.
+    if m["model"] == "<synthetic>" and r["isApiErrorMessage"] != true do
       []
     else
       assistant(m, r)
