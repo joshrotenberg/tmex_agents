@@ -1,6 +1,6 @@
 # tmex_agents design
 
-Status: v0.1 implemented (Claude Code handler), 2026-12-18. The "Implementation notes" section at the end records where v0.1 differs from this draft and what is still open. Rules cite "Driving the Claude Code and
+Status: v0.1 implemented (Claude Code handler), 2026-12-18. The "Implementation notes" section at the end records where v0.1 differs from this draft and the decisions taken. Rules cite "Driving the Claude Code and
 Codex TUIs through tmux" (gist e5fe0ddb, 2026-12-17 edition): Part II (D),
 Part III (C, Claude Code), Part IV (X, Codex), Part V (R).
 
@@ -257,17 +257,15 @@ Observed on 2.1.352 (recorded in `test/fixtures/claude/2.1.352`):
   uses `--auth-dir` as the config directory itself (first-run scenarios
   still use a throwaway directory).
 
-Open, for Josh:
+Decided by Josh, 2026-12-18 (the current defaults stand):
 
-1. **Trust default.** `trust: :preseed` (default) writes folder trust for
-   `cwd` into the private config directory, so the trust dialog never shows.
-   The draft said trust is accepted only under an explicit option. The
-   alternative default is `trust: :dialog`, which blocks every new folder
-   until a person answers.
-2. **Default config directory.** `$XDG_STATE_HOME/tmex_agents/claude` is
-   shared by all agents that do not pass `:config_dir`; it holds the login
-   and every session file. Per-agent directories would isolate sessions but
-   need a login each (or credentials in `:env`); copying a logged-in
-   directory does not carry the login on macOS.
-3. **Publishing.** Hex refuses git dependencies, so tmex_agents can be
-   published only after tmex 0.1.0 is on Hex.
+1. **Trust default.** `trust: :preseed` stays the default: folder trust for
+   `cwd` is written into the private config directory, so the trust dialog
+   never shows. `trust: :dialog` is the opt-in for a person to answer it.
+2. **Default config directory.** `$XDG_STATE_HOME/tmex_agents/claude` stays
+   shared by agents that do not pass `:config_dir`. Per-agent directories
+   are opt-in through `:config_dir`, and each needs its own login; copying a
+   logged-in directory does not carry the login on macOS.
+3. **Publishing.** tmex 0.1.0 goes to Hex first (Hex refuses git
+   dependencies); then tmex_agents moves to `{:tmex, "~> 0.1"}` and
+   publishes.
