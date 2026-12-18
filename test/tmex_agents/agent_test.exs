@@ -1,6 +1,7 @@
 defmodule TmexAgents.AgentTest do
   use TmexAgents.AgentCase, async: true
 
+  alias TmexAgents.Hooks.Bridge
   alias TmexAgents.Turn
 
   test "start, send, await: answer from the Stop hook", ctx do
@@ -26,7 +27,7 @@ defmodule TmexAgents.AgentTest do
 
     paths =
       1..8
-      |> Enum.map(fn _ -> Task.async(fn -> TmexAgents.Hooks.Bridge.ensure(info) end) end)
+      |> Enum.map(fn _ -> Task.async(fn -> Bridge.ensure(info) end) end)
       |> Enum.map(&Task.await/1)
 
     assert [{:ok, path}] = Enum.uniq(paths)
