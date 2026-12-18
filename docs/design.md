@@ -1,6 +1,6 @@
 # tmex_agents design
 
-Status: draft for review, 2026-12-18. Rules cite "Driving the Claude Code and
+Status: v0.1 implemented (Claude Code handler), 2026-12-18. The "Implementation notes" section at the end records where v0.1 differs from this draft and what is still open. Rules cite "Driving the Claude Code and
 Codex TUIs through tmux" (gist e5fe0ddb, 2026-12-17 edition): Part II (D),
 Part III (C, Claude Code), Part IV (X, Codex), Part V (R).
 
@@ -180,3 +180,81 @@ Constraints this puts on tmex_agents:
    plus an explicit allow list, so nothing raises a dialog. Callers opt in to
    `permission_requests: :ask` to have prompts surfaced as requests.
 4. Standalone, designed so a gen_agent backend adapter is thin (above).
+
+## Implementation notes (v0.1, 2026-12-18)
+
+Checked against Claude Code 2.1.352 and tmux 3.8a on macOS.
+
+Differences from the draft above:
+
+- **Hook mapping.** Each agent's hook command carries a random per-agent
+  token (`escript priv/hook_client.escript <socket> <token> <event>`), and
+  the bridge maps the token to the agent. The client also sends `TMUX_PANE`;
+  it is recorded but not required. A token works even where `TMUX_PANE` is
+  missing or stale, and a hook from another process cannot pick an agent
+  by guessing a pane id.
+- **Hook client.** An Erlang source escript, so nothing has to be built. It
+  must not use `catch Expr`: OTP 29 prints a deprecation warning to stdout,
+  which corrupted the PermissionRequest answer JSON until it was replaced
+  by `try`. Startup is about 150 ms per hook.
+- **Handler callbacks.** `launch/2` takes the bridge and returns argv, env,
+  unset list, session id and file; `hooks_config/1` and `session_ref/1` are
+  folded into it. `request/1` builds a `Request` from a PermissionRequest
+  payload. `paste_echo?/2` is kept.
+- **Send blocks until delivery proof.** `send/2` returns `{:ok, turn}` only
+  after the UserPromptSubmit hook or the prompt record (up to 30 s,
+  `:delivery_timeout_ms`). Without proof it returns
+  `{:error, :indeterminate, :no_delivery_proof}` and the agent is `:blocked`.
+- **Clean boundary.** Before a send the follower re-reads the file for up to
+  1.5 s if it still shows an open turn, because the Stop hook can arrive
+  just before the end record is written.
+- **End of turn from the file** waits 400 ms of file quiet after the
+  `end_turn` record unless the Stop hook ends it first (C6).
+- **Stall timeout** default 15 minutes without file growth or hooks, not
+  counted while a request is pending.
+- **`--disable-slash-commands` is not passed**: it removes the slash commands
+  and skills that are the reason to drive the TUI. `--setting-sources=` (empty)
+  and `--strict-mcp-config` with an empty MCP config are.
+- **Environment.** Set: `CLAUDE_CONFIG_DIR` (always a private directory),
+  `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` (background tasks start host
+  turns), `CLAUDE_CODE_DISABLE_AUTO_MEMORY`. Not set:
+  `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, so a repo's CLAUDE.md still loads.
+  Unset with `env -u`: `TMUX`, `CLAUDECODE` and every inherited `CLAUDE*`
+  variable except provider selectors. `TMUX_PANE` is kept.
+
+Observed on 2.1.352 (recorded in `test/fixtures/claude/2.1.352`):
+
+- A private `CLAUDE_CONFIG_DIR` with no login of its own falls back to the
+  `ant auth login` profile. Here that profile had expired, so every turn
+  ended with `StopFailure` (`invalid_request`, "Login expired") and a
+  synthetic assistant row with `isApiErrorMessage: true` and
+  `stop_reason: stop_sequence`. The parser now reads synthetic rows when
+  they carry `isApiErrorMessage`.
+- The folder trust dialog still preselects "No, exit"; its footer is
+  lowercase ("enter to confirm · esc to cancel").
+- A short single-line paste was recorded as plain text, not wrapped in
+  `<pasted_content>` (`promptSource: "typed"`).
+- After a failed turn the composer shows a dim placeholder ("Once fixed,
+  send a message") whose first cell is drawn inverse (the cursor). Ghost-text
+  detection ignores inverse cells.
+- A multi-line draft renders as `❯ line one` plus indented continuation
+  rows, so the closing rule can be more than two rows below the `❯` row.
+- Even with `--setting-sources=`, the session lists built-in skills and agents.
+
+Open, for Josh:
+
+1. **Trust default.** `trust: :preseed` (default) writes folder trust for
+   `cwd` into the private config directory, so the trust dialog never shows.
+   The draft said trust is accepted only under an explicit option. The
+   alternative default is `trust: :dialog`, which blocks every new folder
+   until a person answers.
+2. **Default config directory.** `$XDG_STATE_HOME/tmex_agents/claude` is
+   shared by all agents that do not pass `:config_dir`; it holds the login
+   and every session file. Per-agent directories would isolate sessions but
+   need a login each (or credentials in `:env`).
+3. **Permission dialog fixtures** are hand-written from the notes (C9) until
+   `mix tmex_agents.record --auth-dir` runs with a working login; so are the
+   busy-while-streaming and interrupt screens.
+4. **Publishing.** Hex refuses git dependencies, so tmex_agents can be
+   published only after tmex 0.1.0 is on Hex.
