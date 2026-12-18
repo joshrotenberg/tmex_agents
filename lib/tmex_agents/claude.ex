@@ -17,7 +17,7 @@ defmodule TmexAgents.Claude do
     * `:prompt` - the first prompt, passed after `--`; the first turn needs no typing.
     * `:session_id` - a UUID; default: generated. `:resume` - a session id to resume.
     * `:config_dir` - the private `CLAUDE_CONFIG_DIR`. Default:
-      `$XDG_STATE_HOME/tmex_agents/claude` (else `~/.local/state/tmex_agents/claude`).
+      `$XDG_STATE_HOME/tmex_agents/claude-live` (else `~/.local/state/tmex_agents/claude-live`).
       Shared by every agent that does not pass one. Never the user's `~/.claude`;
       log in there once with `CLAUDE_CONFIG_DIR=<dir> claude auth login`, or pass
       credentials in `:env`. A separate directory needs its own login.
@@ -174,7 +174,7 @@ defmodule TmexAgents.Claude do
   @spec default_config_dir() :: Path.t()
   def default_config_dir do
     base = System.get_env("XDG_STATE_HOME") || Path.expand("~/.local/state")
-    Path.join([base, "tmex_agents", "claude"])
+    Path.join([base, "tmex_agents", "claude-live"])
   end
 
   @doc """

@@ -262,8 +262,9 @@ Decided by Josh, 2026-12-18 (the current defaults stand):
 1. **Trust default.** `trust: :preseed` stays the default: folder trust for
    `cwd` is written into the private config directory, so the trust dialog
    never shows. `trust: :dialog` is the opt-in for a person to answer it.
-2. **Default config directory.** `$XDG_STATE_HOME/tmex_agents/claude` stays
-   shared by agents that do not pass `:config_dir`. Per-agent directories
+2. **Default config directory.** `$XDG_STATE_HOME/tmex_agents/claude-live` is
+   shared by agents that do not pass `:config_dir`, the live test and the
+   recorder: one login covers all of them. Per-agent directories
    are opt-in through `:config_dir`, and each needs its own login; copying a
    logged-in directory does not carry the login on macOS.
 3. **Publishing.** tmex 0.1.0 goes to Hex first (Hex refuses git

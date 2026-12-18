@@ -39,7 +39,7 @@ Once published:
   TmexAgents.start(server, TmexAgents.Claude,
     cwd: "/work/repo",
     model: "haiku",
-    config_dir: "~/.local/state/tmex_agents/claude",  # private; never ~/.claude
+    config_dir: "~/.local/state/tmex_agents/claude-live",  # private; never ~/.claude
     allowed_tools: ["Read", "Grep", "Glob"],
     permission_requests: :ask,                     # default :deny
     prompt: "Read the README and summarize it"   # first turn needs no typing
@@ -80,13 +80,13 @@ The first time, log in once in the private config directory (it is not your
 `~/.claude`), or pass credentials through `env:`:
 
 ```sh
-CLAUDE_CONFIG_DIR="$HOME/.local/state/tmex_agents/claude" claude auth login
+CLAUDE_CONFIG_DIR="$HOME/.local/state/tmex_agents/claude-live" claude auth login
 ```
 
 Defaults:
 
 - **One shared config directory.** Agents that pass no `config_dir:` share
-  `$XDG_STATE_HOME/tmex_agents/claude` (else `~/.local/state/tmex_agents/claude`),
+  `$XDG_STATE_HOME/tmex_agents/claude-live` (else `~/.local/state/tmex_agents/claude-live`),
   which holds the login and every session file. Pass `config_dir:` for a
   separate directory; each needs its own login, because copying a logged-in
   directory does not carry the login on macOS.
@@ -144,8 +144,8 @@ mix tmex_agents.record --auth-dir DIR       # plus model turns, permission dialo
 ```
 
 `DIR` is a private config directory you have logged into once with
-`CLAUDE_CONFIG_DIR=DIR claude auth login`. Use the same one the live test
-uses, `~/.local/state/tmex_agents/claude-live`, so one login covers both:
+`CLAUDE_CONFIG_DIR=DIR claude auth login`. Use the shared default, so the
+one login covers agents, the live test and the recorder:
 
 ```sh
 mix tmex_agents.record --auth-dir ~/.local/state/tmex_agents/claude-live

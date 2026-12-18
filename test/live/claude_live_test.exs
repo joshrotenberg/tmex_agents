@@ -30,8 +30,7 @@ defmodule TmexAgents.ClaudeLiveTest do
     on_exit(fn -> File.rm_rf(root) end)
 
     config_dir =
-      System.get_env("TMEX_AGENTS_LIVE_CONFIG_DIR") ||
-        Path.expand("~/.local/state/tmex_agents/claude-live")
+      System.get_env("TMEX_AGENTS_LIVE_CONFIG_DIR") || TmexAgents.Claude.default_config_dir()
 
     %{server: server, work: work, config_dir: config_dir}
   end
