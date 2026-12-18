@@ -241,6 +241,21 @@ Observed on 2.1.352 (recorded in `test/fixtures/claude/2.1.352`):
 - A multi-line draft renders as `❯ line one` plus indented continuation
   rows, so the closing rule can be more than two rows below the `❯` row.
 - Even with `--setting-sources=`, the session lists built-in skills and agents.
+- With a working login (recorded 2026-12-18): the permission dialog sits
+  below the transcript with a dashed preview of the file, options
+  "1. Yes / 2. Yes, and switch to accept edits ... / 3. No" and a lowercase
+  footer "tab to amend · esc to cancel". While the model streams, the
+  footer adds "esc to interrupt". After Escape the session file gets a
+  `[Request interrupted by user]` row and no `end_turn`; the screen shows
+  "Interrupted · What should Claude do instead?" above an empty composer.
+- The Stop hook arrives before the end record is in the session file. On
+  Stop the agent reads the file first, and if the end record is still
+  missing it holds the result for up to 1 s, so the answer's `:text`
+  events and usage come before `:result`.
+- A copied config directory loses the login: on macOS the credential is
+  stored outside the directory, keyed by its path. The recorder therefore
+  uses `--auth-dir` as the config directory itself (first-run scenarios
+  still use a throwaway directory).
 
 Open, for Josh:
 
@@ -252,9 +267,7 @@ Open, for Josh:
 2. **Default config directory.** `$XDG_STATE_HOME/tmex_agents/claude` is
    shared by all agents that do not pass `:config_dir`; it holds the login
    and every session file. Per-agent directories would isolate sessions but
-   need a login each (or credentials in `:env`).
-3. **Permission dialog fixtures** are hand-written from the notes (C9) until
-   `mix tmex_agents.record --auth-dir` runs with a working login; so are the
-   busy-while-streaming and interrupt screens.
-4. **Publishing.** Hex refuses git dependencies, so tmex_agents can be
+   need a login each (or credentials in `:env`); copying a logged-in
+   directory does not carry the login on macOS.
+3. **Publishing.** Hex refuses git dependencies, so tmex_agents can be
    published only after tmex 0.1.0 is on Hex.
