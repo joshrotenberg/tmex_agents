@@ -143,6 +143,14 @@ mix tmex_agents.record                      # screens that need no login
 mix tmex_agents.record --auth-dir DIR       # plus model turns, permission dialog
 ```
 
+`DIR` is a private config directory you have logged into once with
+`CLAUDE_CONFIG_DIR=DIR claude auth login`. Use the same one the live test
+uses, `~/.local/state/tmex_agents/claude-live`, so one login covers both:
+
+```sh
+mix tmex_agents.record --auth-dir ~/.local/state/tmex_agents/claude-live
+```
+
 ## gen_agent
 
 tmex_agents is standalone, but its API is shaped so a `GenAgent.Backend`
