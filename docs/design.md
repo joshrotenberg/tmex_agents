@@ -1,0 +1,156 @@
+# tmex_agents design
+
+Status: draft for review, 2026-12-18. Rules cite "Driving the Claude Code and
+Codex TUIs through tmux" (gist e5fe0ddb, 2026-12-17 edition): Part II (D),
+Part III (C, Claude Code), Part IV (X, Codex), Part V (R).
+
+## Layers
+
+| Layer | Module(s) | Knows |
+| --- | --- | --- |
+| tmux | `tmex` | panes, keys, paste, capture, clients, locks |
+| Driver | `TmexAgents.Agent` (GenServer per agent), `TmexAgents.Send` | the loop in D1, the send rules in D4 and D5, leases |
+| State | `TmexAgents.Hooks` (bridge), `TmexAgents.Follower` (session file) | event plumbing, offsets, receipts |
+| Handler | `TmexAgents.Claude`, `TmexAgents.Codex` | one CLI: argv, env, config, screens, file formats |
+
+## Agent process
+
+One `TmexAgents.Agent` per agent, under a `DynamicSupervisor`. It owns:
+
+- the pane handle (`%Tmex.Pane{}`), the handler module and its state;
+- the conversation id (Claude: chosen by us with `--session-id`; Codex:
+  learned from the first hook or the thread writer lock, X7);
+- the session file path and a follower offset;
+- the current turn, pending requests, and the keyboard lease.
+
+States: `:starting` → `:ready` ⇄ `:busy` (turn open) → `:stopped`, with
+`:blocked` (a dialog or an unknown screen is up) and `:yielded` (a person
+holds the keyboard) as side states. Only `:ready` accepts a send.
+
+## Handler behaviour
+
+```elixir
+@callback launch(opts) :: %{argv: [String.t()], env: map(), unset: [String.t()], preseed: [{Path.t(), (binary | nil -> binary)}]}
+@callback hooks_config(bridge) :: launch_fragment     # how this CLI is told to call the bridge
+@callback classify(%Tmex.Screen{}) ::
+            :ready | :busy | {:dialog, kind, meta} | {:draft, String.t()} | :unknown
+@callback paste_echo?(%Tmex.Screen{}, sent :: String.t()) :: boolean   # draft or placeholder visible
+@callback session_ref(agent_info) :: {:ok, ref} | :pending
+@callback parse_record(line :: binary) :: [TmexAgents.Event.t()]       # session file → events
+@callback hook_event(map) :: [TmexAgents.Event.t()]                    # hook payload → events
+@callback answer_request(Request.t(), decision) :: {:hook, map} | {:keys, [Tmex.key()]}
+@callback keys(:interrupt | :stop) :: [Tmex.key()]
+@callback capabilities() :: map()
+@callback versions() :: Version.requirement()
+```
+
+`classify/1` is the only screen reader, and its result only gates input.
+
+## State sources
+
+Most reliable first (D3):
+
+| Source | Claude Code | Codex | Gives |
+| --- | --- | --- | --- |
+| Hooks | `--settings <json>` at launch, no trust step (C8) | `-c hooks.…` at launch; needs trust or a bypass (X8) | delivery (UserPromptSubmit echo), turn end and answer (Stop), requests (PermissionRequest), failures (StopFailure, CC only) |
+| Session file | `~/.claude/projects/<slug>/<id>.jsonl`, end = `stop_reason: end_turn` (C6) | `~/.codex/sessions/…/rollout-…-<id>.jsonl`, end = `task_complete` (X6) | prompt, turn start/end, answer, interrupts |
+| Process record | `~/.claude/sessions/<PID>.json`: idle, busy, waiting (C7) | thread writer lock: holder only (X7) | liveness; CC permission wait |
+| Screen | C5 | X5 | input guard only |
+
+A turn ends at the first of: Stop hook, end record, pane death, stall timeout.
+Interrupts and kills fire no hook, so the follower and `pane_dead` must run
+too (D3).
+
+### Hook bridge
+
+Hooks are commands the CLI runs. The bridge is a Unix socket owned by the
+agent's node (`:gen_tcp` with `{:local, path}`), one per server, 0600 in the
+server's private dir. The hook command is a tiny client that writes the
+payload plus `TMUX_PANE`, and for PermissionRequest waits for the answer.
+Pane id maps the hook to its agent (D3: both CLIs' hooks see `TMUX_PANE`).
+
+Hook client options, to decide: a shipped escript (needs `escript` on PATH,
+about 150 ms start), a small static binary shipped like forcola's shim, or a
+POSIX `sh` script using a FIFO pair. Starting with the escript is cheapest.
+
+## Sending (D4, D5, T6.4)
+
+Under the per-pane `Tmex.Lock`:
+
+1. Agent state is `:ready`; follower shows no open turn; record file offset.
+2. Guard: `classify/1` is `:ready` (no dialog, no draft, composer present),
+   no writable person client, pane pid unchanged, not in copy mode, not
+   synchronized.
+3. `Tmex.paste/3`. Poll every 50 ms up to 5 s for `paste_echo?/2`.
+4. Guard again, excluding our own pasted text from the dialog check.
+5. `Tmex.keys(pane, [:enter])`.
+6. Delivery proof: UserPromptSubmit echo or the prompt record past the
+   offset, within 30 s. Without it the outcome is `:indeterminate` and
+   tracking stops until restart. Never re-press Enter.
+
+Sends are refused, never queued, while a turn is open (D4). A queue, if
+wanted, lives above the agent.
+
+### Slash commands
+
+`command/2` sends text starting with `/` through the same guarded path but as
+an untracked send: there is no prompt record to prove it, and some commands
+(`/model`, `/effort`) fire no hook (C8). After a command the agent re-reads
+the screen, since a command can open a picker or dialog. Commands that open
+a picker are a handler capability (`{:picker, kind}` from `classify/1`).
+
+## Requests and dialogs
+
+- Permission prompts and model questions: answered by hook where possible
+  (CC PermissionRequest with `updatedInput.answers`, C8), else by arrow keys
+  from the selected row plus Enter, never digits (D4, R3).
+- Startup dialogs (trust, update, hooks review, onboarding): pre-seed config
+  to avoid them (C2, X2), detect them in a loop with an outer limit (D4).
+  Trust is accepted only under an explicit `trust: :accept` option.
+- Unknown screen or unknown dialog: state `:blocked`, event emitted, nothing
+  typed until a person or the caller resolves it.
+
+## People (T10)
+
+- `attach_command(agent, :watch)` gives a read-only attach; watching never
+  blocks the driver (sends use `send-keys -c ''`).
+- Read-write attach: the driver refuses to type while a writable client is
+  attached (T10.3), unless the caller holds a lease.
+- Lease states from session-handoff-spike (T10.5): `:programmatic`,
+  `:yielding`, `:human`, `:reconciling`. `yield/1` moves to `:human`;
+  `reclaim/1` reconciles (re-read file, screen, drafts) before typing again.
+  Detaching is not a grant.
+
+## Provider notes (D2)
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Session id | ours, `--session-id` | learned, from hook or writer lock |
+| First prompt | argv after `--` | argv after `--` |
+| Update prompts off | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` |
+| Screen | alternate screen | `--no-alt-screen` |
+| Daemon | none | add `--no-daemon` when `--help` lists it |
+| User config | `--setting-sources ""`, `--strict-mcp-config` | cannot be ignored in the TUI |
+| Interrupt | Escape; stops the command | Escape; command keeps running |
+| Mid-turn input | folded into the turn | steers or replaces the task |
+| Second writer | not refused; session forks | refused |
+
+## Testing
+
+- Unit: `classify/1` and `parse_record/1` against recorded fixtures per CLI
+  version (`test/fixtures/<handler>/<version>/…`), with the CLI and tmux
+  versions in each fixture's header.
+- Driver: a fake agent program (prints screens, writes a session file, calls
+  hooks) in a real tmux pane, so the loop is tested without a model.
+- Live: tagged, opt-in via env, private config dirs, never approve a dialog,
+  force-stop that types nothing (T13.4).
+- `mix tmex_agents.record` captures screens from a live session into fixtures.
+
+## Open questions
+
+1. Hook client: escript, static binary, or `sh` + FIFO?
+2. Ship Claude first and Codex second, or both in v0.1?
+3. Default permission policy for driven agents: `default` with requests
+   surfaced, or a stricter mode?
+4. Should `tmex_agents` know about gen_agent at all (a backend adapter), or
+   stay standalone with an adapter elsewhere later?
