@@ -30,6 +30,7 @@ about where it cannot be.
 | Never retry blindly | A send returns `:ok`, `{:error, :not_sent, r}`, `{:error, :not_submitted, r}` or `{:error, :indeterminate, r}`. No automatic re-press of Enter. |
 | Dialogs are reported, not guessed | A recognized dialog is surfaced as a typed request. Unknown dialogs stop the driver and wait for a person. |
 | Isolation by default | Explicit argv, stripped environment, private config where the CLI allows it, auto-update off, private tmux server. |
+| Strict permissions by default | Agents run with an explicit allow list and no permission dialogs. Opt in with `permission_requests: :ask` to have prompts surfaced as requests. |
 | Versions are explicit | Each handler declares the CLI versions it was checked against and refuses others unless told otherwise. |
 
 ## Usage (target API)
@@ -41,7 +42,8 @@ about where it cannot be.
   TmexAgents.start(server, TmexAgents.Claude,
     cwd: "/work/repo",
     model: "sonnet",
-    permission_mode: :default,
+    allowed_tools: ["Read", "Grep", "Glob"],
+    permission_requests: :ask,                     # default :deny
     prompt: "Read the README and summarize it"   # first turn needs no typing
   )
 
@@ -81,12 +83,18 @@ its state lives. The driver loop is shared.
 | Handler | CLI | v0.1 |
 | --- | --- | --- |
 | `TmexAgents.Claude` | Claude Code | yes |
-| `TmexAgents.Codex` | Codex CLI | yes |
+| `TmexAgents.Codex` | Codex CLI | after v0.1 |
 | your own | any TUI | implement `TmexAgents.Handler` |
 
 Handlers ship recorded screen fixtures per CLI version, and the package ships
 the tool to record new ones, so a handler can be refreshed after a CLI
 release without guessing.
+
+## gen_agent
+
+tmex_agents is standalone, but its API is shaped so a `GenAgent.Backend`
+adapter is thin: a TUI agent can sit next to gen_agent's other backends. See
+[docs/design.md](docs/design.md#gen_agent-fit).
 
 ## Non-goals
 
