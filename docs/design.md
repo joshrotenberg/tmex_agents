@@ -146,11 +146,37 @@ a picker are a handler capability (`{:picker, kind}` from `classify/1`).
   force-stop that types nothing (T13.4).
 - `mix tmex_agents.record` captures screens from a live session into fixtures.
 
-## Open questions
+## gen_agent fit
 
-1. Hook client: escript, static binary, or `sh` + FIFO?
-2. Ship Claude first and Codex second, or both in v0.1?
-3. Default permission policy for driven agents: `default` with requests
-   surfaced, or a stricter mode?
-4. Should `tmex_agents` know about gen_agent at all (a backend adapter), or
-   stay standalone with an adapter elsewhere later?
+Goal (Josh): gen_agent can use a TUI backend alongside its others. tmex_agents
+stays standalone, but its API maps one to one onto `GenAgent.Backend`, so the
+adapter (`GenAgent.Backends.Tui`, in gen_agent or its own package) is thin:
+
+| `GenAgent.Backend` | tmex_agents |
+| --- | --- |
+| `start_session/1` | `TmexAgents.start/3`; the session term holds the agent pid and conversation id |
+| `prompt/2` → `{:ok, events, session}` | `send/2` then a stream of `TmexAgents.Event`s for that turn, ending in exactly one terminal event (`:result` or `:error`) |
+| `update_session/2` | folds the conversation id from the first hook |
+| `resume_session/2` | `start/3` with `resume: id` (`claude --resume`) |
+| `terminate_session/1` | `stop/1`; idempotent, never raises |
+| `deliver/3` | type while busy is unacknowledged, so `{:error, :unsupported}` in v0.1 |
+| `pending_requests/1`, `respond/3` | `pending/1`, `respond/3`; requests live in the agent process, answered at most once |
+| `options_schema/0` | handler options, marking permission and env keys sensitive |
+
+Constraints this puts on tmex_agents:
+
+- Every turn ends in one terminal event, including interrupts, pane death and
+  stall timeouts.
+- Event structs carry enough to build `GenAgent.Event`s without the screen.
+- `respond/3` checks and removes a request in one step and returns
+  `{:error, :unknown_request}` for anything not pending.
+
+## Decisions (Josh, 2026-12-18, PR #1)
+
+1. Hook client: start with the easiest (an escript), keep the others as
+   options if they prove worth it.
+2. Claude Code first. Codex follows in a later release.
+3. Strict permissions by default: Claude runs with `--permission-mode dontAsk`
+   plus an explicit allow list, so nothing raises a dialog. Callers opt in to
+   `permission_requests: :ask` to have prompts surfaced as requests.
+4. Standalone, designed so a gen_agent backend adapter is thin (above).
