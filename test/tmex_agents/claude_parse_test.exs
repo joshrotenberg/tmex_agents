@@ -20,6 +20,35 @@ defmodule TmexAgents.ClaudeParseTest do
     assert err.data.text =~ "Login expired"
   end
 
+  defp recorded(name) do
+    Path.join(@sessions, name)
+    |> File.stream!()
+    |> Enum.flat_map(&Claude.parse_record(String.trim_trailing(&1, "\n")))
+  end
+
+  test "recorded completed turn: prompt, answer text, end_turn with usage" do
+    events = recorded("end_turn.jsonl")
+    assert [:prompt, :text, :end_turn] = types(events)
+    [_, text, done] = events
+    assert text.data.text =~ ~r/pong/i
+    assert text.data.message_id == done.data.message_id
+    assert is_map(done.data.usage)
+  end
+
+  test "recorded interrupt: the turn ends with an interrupt record and no end_turn" do
+    events = recorded("interrupted.jsonl")
+    assert hd(types(events)) == :prompt
+    assert List.last(types(events)) == :interrupted
+    refute :end_turn in types(events)
+  end
+
+  test "the follower sees no open turn after a recorded end_turn or interrupt" do
+    for name <- ["end_turn.jsonl", "interrupted.jsonl"] do
+      {:ok, f, _} = Follower.read(Follower.new(Path.join(@sessions, name)), Claude)
+      refute f.open_turn?, name
+    end
+  end
+
   test "the follower reads the recorded file and ends with no open turn" do
     f = Follower.new(Path.join(@sessions, "login_expired.jsonl"))
     {:ok, f, events} = Follower.read(f, Claude)

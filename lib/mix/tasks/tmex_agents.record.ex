@@ -12,7 +12,11 @@ defmodule Mix.Tasks.TmexAgents.Record do
   Without `--auth-dir` the scenarios need no working login. With it (a
   private config directory you logged into with `CLAUDE_CONFIG_DIR=DIR
   claude auth login`), model scenarios run too: `busy_model`, `permission`,
-  `end_turn`. The auth directory is copied, never written.
+  `end_turn`, `interrupted`. The auth directory is used as the config
+  directory itself, because a copy loses the login (on macOS the
+  credential is kept outside the directory, keyed by its path). Its
+  sessions and folder trust for the throwaway work directories accumulate
+  there.
 
   Paths, the org name in the sign-in banner and the user name are scrubbed.
   Never uses the user's own `~/.claude` or tmux server.
@@ -142,9 +146,11 @@ defmodule Mix.Tasks.TmexAgents.Record do
   defp scenario("busy_model", ctx) do
     with_agent(ctx, [], fn a ->
       with {:ok, _} <- wait_ready(a) do
-        submit(a, "Count from 1 to 200, one number per line.")
-        Process.sleep(3_000)
-        save(a, ctx, "busy_model", :busy, "model streaming")
+        submit(a, "Count from 1 to 1500, one number per line.")
+        # Capture as soon as the screen reads busy; a fast model can finish
+        # within a few seconds.
+        Process.sleep(1_500)
+        wait_save(a, ctx, "busy_model", :busy, 10_000)
       end
     end)
   end
@@ -204,10 +210,10 @@ defmodule Mix.Tasks.TmexAgents.Record do
   defp with_agent(ctx, opts, fun) do
     root = Path.join(System.tmp_dir!(), "tmex-agents-rec-" <> rand())
     work = Path.join(root, "work")
-    cfg = Path.join(root, "cfg")
+    # First-run scenarios overwrite .claude.json, so they never use the auth dir.
+    cfg = if(ctx.auth && !opts[:first_run], do: ctx.auth, else: Path.join(root, "cfg"))
     File.mkdir_p!(work)
     File.mkdir_p!(cfg)
-    if ctx.auth, do: File.cp_r!(ctx.auth, cfg)
 
     bridge = %{
       socket: Path.join(root, "none.sock"),

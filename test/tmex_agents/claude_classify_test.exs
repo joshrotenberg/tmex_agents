@@ -41,28 +41,11 @@ defmodule TmexAgents.ClaudeClassifyTest do
     refute Claude.paste_echo?(f.screen, "hello")
   end
 
-  # Hand-written frames from the notes (C9, D4); replace with recordings
-  # once `mix tmex_agents.record --auth-dir` has run.
+  # Hand-written frames for edge cases the recorder does not reach (D4, C5).
+  # Permission, streaming and interrupt screens are recorded fixtures.
   defp screen(rows), do: %Tmex.Screen{rows: rows, size: {100, length(rows)}}
 
   @rule String.duplicate("─", 60)
-
-  test "a permission dialog below the transcript blocks (hand-written, C9)" do
-    rows = [
-      "⏺ Write(hello.txt)",
-      @rule,
-      " Create file",
-      " hello.txt",
-      " Do you want to create hello.txt?",
-      " ❯ 1. Yes",
-      "   2. Yes, allow all edits during this session (shift+tab)",
-      "   3. No",
-      "",
-      " Esc to cancel · Tab to amend"
-    ]
-
-    assert {:dialog, :permission, %{selected: "1. Yes"}} = Claude.classify(screen(rows))
-  end
 
   test "dialog text above a composer is stale (D4.8)" do
     rows = [
