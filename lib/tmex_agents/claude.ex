@@ -187,13 +187,13 @@ defmodule TmexAgents.Claude do
   @spec preseed(Path.t(), Path.t(), :preseed | :dialog) :: :ok | {:error, term()}
   def preseed(config_dir, realpath, trust) do
     file = Path.join(config_dir, ".claude.json")
+
     :global.trans({{__MODULE__, :preseed, file}, self()}, fn ->
       merge_preseed(file, realpath, trust)
     end)
   end
 
   defp merge_preseed(file, realpath, trust) do
-
     current =
       with {:ok, bin} <- File.read(file),
            {:ok, map} when is_map(map) <- JSON.decode(bin) do
