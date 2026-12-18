@@ -6,7 +6,7 @@ defmodule TmexAgents.ClaudeClassifyTest do
   @fixtures Path.wildcard(Path.expand("../fixtures/claude/*/*.json", __DIR__))
 
   test "fixtures exist" do
-    assert length(@fixtures) > 0
+    refute Enum.empty?(@fixtures)
   end
 
   for path <- @fixtures do

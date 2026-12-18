@@ -109,20 +109,7 @@ defmodule Mix.Tasks.TmexAgents.Record do
 
   defp scenario("after_turn", ctx) do
     with_agent(ctx, [], fn a ->
-      with {:ok, _} <- wait_ready(a) do
-        submit(a, "Reply with exactly the word pong.")
-        Process.sleep(8_000)
-
-        save(
-          a,
-          ctx,
-          "after_turn",
-          :ready,
-          "after a finished or failed turn; dim ghost text in the composer"
-        )
-
-        save_session(a, ctx, if(ctx.auth, do: "after_turn", else: "login_expired"))
-      end
+      with {:ok, _} <- wait_ready(a), do: after_turn(a, ctx)
     end)
   end
 
@@ -197,6 +184,21 @@ defmodule Mix.Tasks.TmexAgents.Record do
 
   defp scenario(other, _), do: {:error, {:unknown_scenario, other}}
 
+  defp after_turn(a, ctx) do
+    submit(a, "Reply with exactly the word pong.")
+    Process.sleep(8_000)
+
+    save(
+      a,
+      ctx,
+      "after_turn",
+      :ready,
+      "after a finished or failed turn; dim ghost text in the composer"
+    )
+
+    save_session(a, ctx, if(ctx.auth, do: "after_turn", else: "login_expired"))
+  end
+
   ## Agent plumbing (no Agent process: raw launch and pane)
 
   defp with_agent(ctx, opts, fun) do
@@ -259,12 +261,14 @@ defmodule Mix.Tasks.TmexAgents.Record do
         {:ok, s}
 
       {:error, :timeout, s} ->
-        {:error, {:timeout, s && TmexAgents.Screen.plain_rows(s) |> Enum.take(-12)}}
+        {:error, {:timeout, tail_rows(s, 12)}}
 
       e ->
         e
     end
   end
+
+  defp tail_rows(screen, n), do: screen |> TmexAgents.Screen.plain_rows() |> Enum.take(-n)
 
   defp wait_save(a, ctx, name, expect, timeout \\ 20_000) do
     tag = fn

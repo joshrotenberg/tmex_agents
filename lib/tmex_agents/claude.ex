@@ -98,14 +98,15 @@ defmodule TmexAgents.Claude do
 
   defp check_command(opts) do
     case Keyword.get(opts, :command, ["claude"]) do
-      [prog | rest] = cmd when is_binary(prog) ->
-        case resolve(prog) do
-          nil -> {:error, {:not_found, prog}}
-          path -> if rest == [], do: {:ok, [path]}, else: {:ok, [path | tl(cmd)]}
-        end
+      [prog | rest] when is_binary(prog) -> resolve_command(prog, rest)
+      other -> {:error, {:bad_command, other}}
+    end
+  end
 
-      other ->
-        {:error, {:bad_command, other}}
+  defp resolve_command(prog, rest) do
+    case resolve(prog) do
+      nil -> {:error, {:not_found, prog}}
+      path -> {:ok, [path | rest]}
     end
   end
 
@@ -117,18 +118,16 @@ defmodule TmexAgents.Claude do
 
   defp check_version(command, opts) do
     if Keyword.get(opts, :check_version, true) do
-      case probe_version(command) do
-        {:ok, v} ->
-          if Version.match?(v, @versions),
-            do: :ok,
-            else: {:error, {:unsupported_version, to_string(v), @versions}}
-
-        e ->
-          e
-      end
+      with {:ok, v} <- probe_version(command), do: supported_version(v)
     else
       :ok
     end
+  end
+
+  defp supported_version(v) do
+    if Version.match?(v, @versions),
+      do: :ok,
+      else: {:error, {:unsupported_version, to_string(v), @versions}}
   end
 
   @doc """
@@ -163,12 +162,10 @@ defmodule TmexAgents.Claude do
     dir = Keyword.get_lazy(opts, :config_dir, &default_config_dir/0) |> Path.expand()
     home_claude = Path.expand("~/.claude")
 
-    cond do
-      dir == home_claude or dir == Path.expand("~") ->
-        {:error, {:refused_config_dir, dir}}
-
-      true ->
-        with :ok <- File.mkdir_p(dir), :ok <- File.chmod(dir, 0o700), do: {:ok, dir}
+    if dir == home_claude or dir == Path.expand("~") do
+      {:error, {:refused_config_dir, dir}}
+    else
+      with :ok <- File.mkdir_p(dir), :ok <- File.chmod(dir, 0o700), do: {:ok, dir}
     end
   end
 
@@ -442,8 +439,7 @@ defmodule TmexAgents.Claude do
       ""
     else
       below
-      |> Enum.map(fn row -> row |> String.replace_prefix("❯", "") |> String.trim() end)
-      |> Enum.join("\n")
+      |> Enum.map_join("\n", fn row -> row |> String.replace_prefix("❯", "") |> String.trim() end)
       |> String.trim()
     end
   end
@@ -484,6 +480,8 @@ defmodule TmexAgents.Claude do
 
   # Dialogs count only below the composer, or anywhere when there is none
   # (the lowest recognized block is the live one, D4.8).
+  # One ordered table of screen rules; splitting it would hide the precedence.
+  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defp dialog(rows, composer) do
     region = if composer, do: Enum.drop(rows, composer + 1), else: rows
     text = Enum.join(region, "\n")

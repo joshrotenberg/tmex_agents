@@ -51,9 +51,8 @@ defmodule TmexAgents.Send do
 
     with {:ok, screen} <- capture(pane, kind),
          :ok <- alive(screen, kind),
-         :ok <- screen_ok(handler.classify(screen), stage, kind),
-         :ok <- clients_ok(pane, opts, kind) do
-      :ok
+         :ok <- screen_ok(handler.classify(screen), stage, kind) do
+      clients_ok(pane, opts, kind)
     end
   end
 
@@ -102,12 +101,14 @@ defmodule TmexAgents.Send do
         :ok
 
       {:error, :timeout, screen} ->
-        {:error, :not_submitted, {:no_echo, screen && Screen.plain_rows(screen) |> Enum.take(-6)}}
+        {:error, :not_submitted, {:no_echo, tail_rows(screen, 6)}}
 
       {:error, _, reason} ->
         {:error, :not_submitted, {:capture, reason}}
     end
   end
+
+  defp tail_rows(screen, n), do: screen |> Screen.plain_rows() |> Enum.take(-n)
 
   defp enter(pane) do
     case Tmex.keys(pane, [:enter]) do

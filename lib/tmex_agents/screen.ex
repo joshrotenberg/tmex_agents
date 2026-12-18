@@ -4,6 +4,10 @@ defmodule TmexAgents.Screen do
   tell dim (SGR 2) text from normal text.
   """
 
+  # MapSet is opaque to dialyzer; building one by hand in walk/2 trips it on
+  # OTP 29 even though the calls go through MapSet's own API.
+  @dialyzer {:no_opaque, cells: 1, attr_cells: 1, cells: 3, sgr: 2, walk: 2, dim_after?: 2}
+
   @csi ~r/\e\[[0-9;?]*[ -\/]*[@-~]/
   @osc ~r/\e\][^\a\e]*(\a|\e\\)/
 

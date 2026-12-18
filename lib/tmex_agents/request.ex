@@ -9,7 +9,7 @@ defmodule TmexAgents.Request do
   defstruct id: nil, kind: :permission, tool: nil, input: %{}, turn: nil, raw: %{}, at: nil
 
   @type t :: %__MODULE__{
-          id: String.t(),
+          id: String.t() | nil,
           kind: :permission | :question,
           tool: String.t() | nil,
           input: map(),

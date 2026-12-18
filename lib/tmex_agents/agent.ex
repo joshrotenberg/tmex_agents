@@ -200,13 +200,7 @@ defmodule TmexAgents.Agent do
     if s.status == :stopped do
       {:reply, {:error, :not_sent, :stopped}, s}
     else
-      reply =
-        case Tmex.Lock.with_lock(s.pane, fn -> Tmex.keys(s.pane, s.handler.keys(:interrupt)) end) do
-          {:error, :timeout} -> {:error, :not_sent, :lock_timeout}
-          other -> other
-        end
-
-      {:reply, reply, touch(s)}
+      {:reply, send_interrupt(s), touch(s)}
     end
   end
 
@@ -262,9 +256,15 @@ defmodule TmexAgents.Agent do
     s = read_file(s)
 
     cond do
-      not s.follower.open_turn? -> {:ok, s}
-      tries == 0 -> {:error, :turn_open, s}
-      true -> Process.sleep(50) && clean_boundary(s, tries - 1)
+      not s.follower.open_turn? ->
+        {:ok, s}
+
+      tries == 0 ->
+        {:error, :turn_open, s}
+
+      true ->
+        Process.sleep(50)
+        clean_boundary(s, tries - 1)
     end
   end
 
@@ -290,30 +290,20 @@ defmodule TmexAgents.Agent do
     {:noreply, s |> touch() |> set_status(:busy)}
   end
 
+  defp send_interrupt(s) do
+    case Tmex.Lock.with_lock(s.pane, fn -> Tmex.keys(s.pane, s.handler.keys(:interrupt)) end) do
+      {:error, :timeout} -> {:error, :not_sent, :lock_timeout}
+      other -> other
+    end
+  end
+
   defp send_done(s, outcome) do
     %{from: from, kind: kind, turn: turn_id} = s.pending_send
     s = %{s | pending_send: nil}
 
     case {kind, outcome} do
       {:prompt, :ok} ->
-        turn = s.turn
-
-        cond do
-          turn && turn.id == turn_id && s.tmeta.delivered? ->
-            s = put_turn(s, %{turn | status: :running})
-            GenServer.reply(from, {:ok, public(s.turn)})
-            emit(s, :turn_started, %{origin: :api, prompt: turn.prompt}, turn.id)
-
-          turn && turn.id == turn_id ->
-            timer = Process.send_after(self(), {:delivery_timeout, turn_id}, delivery_timeout(s))
-            s = put_turn(s, %{turn | status: :submitted})
-            %{s | delivery_timer: timer, pending_send: nil} |> Map.put(:reply_to, {turn_id, from})
-
-          true ->
-            # The turn already ended (pane died); report what happened.
-            GenServer.reply(from, {:error, :indeterminate, :turn_ended_before_delivery})
-            s
-        end
+        prompt_sent(s, from, turn_id)
 
       {:command, :ok} ->
         GenServer.reply(from, :ok)
@@ -330,6 +320,27 @@ defmodule TmexAgents.Agent do
       {_, {:error, :indeterminate, reason}} ->
         GenServer.reply(from, {:error, :indeterminate, reason})
         s |> finish(:indeterminate, :indeterminate) |> block({:indeterminate, reason})
+    end
+  end
+
+  defp prompt_sent(s, from, turn_id) do
+    turn = s.turn
+
+    cond do
+      turn && turn.id == turn_id && s.tmeta.delivered? ->
+        s = put_turn(s, %{turn | status: :running})
+        GenServer.reply(from, {:ok, public(s.turn)})
+        emit(s, :turn_started, %{origin: :api, prompt: turn.prompt}, turn.id)
+
+      turn && turn.id == turn_id ->
+        timer = Process.send_after(self(), {:delivery_timeout, turn_id}, delivery_timeout(s))
+        s = put_turn(s, %{turn | status: :submitted})
+        %{s | delivery_timer: timer, pending_send: nil} |> Map.put(:reply_to, {turn_id, from})
+
+      true ->
+        # The turn already ended (pane died); report what happened.
+        GenServer.reply(from, {:error, :indeterminate, :turn_ended_before_delivery})
+        s
     end
   end
 
@@ -484,8 +495,12 @@ defmodule TmexAgents.Agent do
 
   defp reply_pending(s, msg) do
     case Map.pop(s, :reply_to) do
-      {{_id, from}, s} -> GenServer.reply(from, msg) && s
-      {nil, s} -> s
+      {{_id, from}, s} ->
+        GenServer.reply(from, msg)
+        s
+
+      {nil, s} ->
+        s
     end
   end
 
@@ -536,20 +551,8 @@ defmodule TmexAgents.Agent do
   defp finish(%{turn: t} = s, status, detail) do
     if s.delivery_timer, do: Process.cancel_timer(s.delivery_timer)
 
-    t =
-      case status do
-        :completed when is_binary(detail) -> %{t | status: :completed, text: detail}
-        :completed -> %{t | status: :completed, text: ""}
-        _ -> %{t | status: status, error: detail}
-      end
-
-    usage =
-      case s.tmeta.end do
-        {_mid, usage, _} -> usage
-        _ -> nil
-      end
-
-    t = %{t | usage: usage, ended_at: now()}
+    usage = end_usage(s)
+    t = %{ended_turn(t, status, detail) | usage: usage}
 
     s =
       if t.status == :completed,
@@ -577,10 +580,25 @@ defmodule TmexAgents.Agent do
         turns: Enum.take([t | s.turns], @keep_turns)
     }
 
-    cond do
-      s.status in [:stopped, :blocked, :yielded] -> s
-      true -> set_status(s, :ready)
+    if s.status in [:stopped, :blocked, :yielded], do: s, else: set_status(s, :ready)
+  end
+
+  defp end_usage(s) do
+    case s.tmeta.end do
+      {_mid, usage, _} -> usage
+      _ -> nil
     end
+  end
+
+  defp ended_turn(t, status, detail) do
+    t =
+      case status do
+        :completed when is_binary(detail) -> %{t | status: :completed, text: detail}
+        :completed -> %{t | status: :completed, text: ""}
+        _ -> %{t | status: status, error: detail}
+      end
+
+    %{t | ended_at: now()}
   end
 
   defp public(%Turn{} = t), do: t
@@ -689,32 +707,12 @@ defmodule TmexAgents.Agent do
         s
 
       true ->
-        case capture_classify(s) do
-          {:dialog, kind, meta} ->
-            s |> block({:dialog, kind, meta}) |> emit(:dialog, %{kind: kind, meta: meta})
-
-          :ready when s.started? ->
-            if s.turn, do: set_status(s, :busy), else: set_status(s, :ready)
-
-          :busy when s.started? ->
-            set_status(s, :busy)
-
-          _ ->
-            s
-        end
+        starting_screen(s, capture_classify(s))
     end
   end
 
   defp check_screen(%{status: :blocked, block: {:dialog, _, _}} = s) do
-    if rem(s.tick, 2) == 0 do
-      case capture_classify(s) do
-        :ready -> s |> Map.put(:block, nil) |> set_status(if s.turn, do: :busy, else: :ready)
-        :busy -> s |> Map.put(:block, nil) |> set_status(:busy)
-        _ -> s
-      end
-    else
-      s
-    end
+    if rem(s.tick, 2) == 0, do: dialog_screen(s, capture_classify(s)), else: s
   end
 
   # After an untracked command, wait for the screen to read ready for a
@@ -737,6 +735,24 @@ defmodule TmexAgents.Agent do
   end
 
   defp check_screen(s), do: s
+
+  defp starting_screen(s, {:dialog, kind, meta}) do
+    s |> block({:dialog, kind, meta}) |> emit(:dialog, %{kind: kind, meta: meta})
+  end
+
+  defp starting_screen(%{started?: true} = s, :ready) do
+    if s.turn, do: set_status(s, :busy), else: set_status(s, :ready)
+  end
+
+  defp starting_screen(%{started?: true} = s, :busy), do: set_status(s, :busy)
+  defp starting_screen(s, _), do: s
+
+  defp dialog_screen(s, :ready) do
+    s |> Map.put(:block, nil) |> set_status(if s.turn, do: :busy, else: :ready)
+  end
+
+  defp dialog_screen(s, :busy), do: s |> Map.put(:block, nil) |> set_status(:busy)
+  defp dialog_screen(s, _), do: s
 
   defp check_stall(%{turn: %Turn{status: :running}} = s) do
     limit = Keyword.get(s.opts, :stall_timeout_ms, :timer.minutes(15))
