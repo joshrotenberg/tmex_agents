@@ -46,6 +46,12 @@ defmodule TmexAgents.Claude do
 
   @hook_events ~w(SessionStart UserPromptSubmit Stop StopFailure SessionEnd)
 
+  # Claude Code's config lock (proper-lockfile style): a directory next to
+  # `.claude.json`, created with mkdir, removed with rmdir, its mtime kept
+  # fresh while held.
+  @cli_lock_stale_ms 10_000
+  @cli_lock_wait_ms 15_000
+
   ## Launch
 
   @impl true
@@ -183,14 +189,66 @@ defmodule TmexAgents.Claude do
 
   Agents that share a config directory preseed under one lock per file, so
   two agents starting at once in different folders both keep their trust.
+  The write also holds Claude Code's own lock, the directory
+  `<config_dir>/.claude.json.lock`, which the CLI takes around each of its
+  read-merge-rename saves; without it a running CLI can rename its copy
+  over a preseed it read too early. A lock left behind longer than
+  10 seconds is treated as stale and removed.
   """
   @spec preseed(Path.t(), Path.t(), :preseed | :dialog) :: :ok | {:error, term()}
   def preseed(config_dir, realpath, trust) do
     file = Path.join(config_dir, ".claude.json")
 
     :global.trans({{__MODULE__, :preseed, file}, self()}, fn ->
-      merge_preseed(file, realpath, trust)
+      with_cli_lock(file, fn -> merge_preseed(file, realpath, trust) end)
     end)
+  end
+
+  defp with_cli_lock(file, fun) do
+    lock = file <> ".lock"
+    deadline = System.monotonic_time(:millisecond) + @cli_lock_wait_ms
+
+    case acquire_cli_lock(lock, deadline, 10) do
+      :ok ->
+        try do
+          fun.()
+        after
+          _ = File.rmdir(lock)
+        end
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp acquire_cli_lock(lock, deadline, backoff) do
+    case File.mkdir(lock) do
+      :ok ->
+        :ok
+
+      {:error, :eexist} ->
+        cond do
+          stale_lock?(lock) and File.rmdir(lock) == :ok ->
+            acquire_cli_lock(lock, deadline, backoff)
+
+          System.monotonic_time(:millisecond) >= deadline ->
+            {:error, {:config_locked, lock}}
+
+          true ->
+            Process.sleep(backoff)
+            acquire_cli_lock(lock, deadline, min(backoff * 2, 200))
+        end
+
+      {:error, reason} ->
+        {:error, {:config_lock, lock, reason}}
+    end
+  end
+
+  defp stale_lock?(lock) do
+    case File.stat(lock, time: :posix) do
+      {:ok, %{mtime: mtime}} -> System.os_time(:second) - mtime > div(@cli_lock_stale_ms, 1_000)
+      _ -> false
+    end
   end
 
   defp merge_preseed(file, realpath, trust) do
