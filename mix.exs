@@ -43,8 +43,7 @@ defmodule TmexAgents.MixProject do
 
   defp deps do
     [
-      # tmex 0.1.0 is not on Hex yet; switch to {:tmex, "~> 0.1"} once it is.
-      {:tmex, github: "joshrotenberg/tmex", branch: "main"},
+      {:tmex, "~> 0.1"},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
