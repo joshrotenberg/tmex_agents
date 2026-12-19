@@ -149,6 +149,35 @@ defmodule TmexAgents.ClaudeLaunchTest do
     for f <- folders, do: assert(m["projects"][f]["hasTrustDialogAccepted"] == true)
   end
 
+  test "preseed waits for Claude Code's config lock before writing", ctx do
+    cfg = Path.join(ctx.root, "cfg")
+    lock = Path.join(cfg, ".claude.json.lock")
+    File.mkdir_p!(lock)
+
+    task = Task.async(fn -> Claude.preseed(cfg, "/work/locked", :preseed) end)
+    Process.sleep(300)
+    refute File.exists?(Path.join(cfg, ".claude.json"))
+
+    File.rmdir!(lock)
+    assert Task.await(task) == :ok
+
+    m = Path.join(cfg, ".claude.json") |> File.read!() |> JSON.decode!()
+    assert m["projects"]["/work/locked"]["hasTrustDialogAccepted"] == true
+    refute File.exists?(lock)
+  end
+
+  test "preseed breaks a stale Claude Code config lock", ctx do
+    cfg = Path.join(ctx.root, "cfg")
+    lock = Path.join(cfg, ".claude.json.lock")
+    File.mkdir_p!(lock)
+    File.touch!(lock, System.os_time(:second) - 60)
+
+    assert Claude.preseed(cfg, "/work/stale", :preseed) == :ok
+    m = Path.join(cfg, ".claude.json") |> File.read!() |> JSON.decode!()
+    assert m["projects"]["/work/stale"]["hasTrustDialogAccepted"] == true
+    refute File.exists?(lock)
+  end
+
   test "trust: :dialog does not write folder trust", ctx do
     {:ok, l} = launch(ctx, trust: :dialog)
     m = Path.join([ctx.root, "cfg", ".claude.json"]) |> File.read!() |> JSON.decode!()
