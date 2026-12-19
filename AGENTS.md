@@ -39,7 +39,9 @@ Run before every push. CI runs the same commands.
     mix quality.types    # Dialyzer
     mix docs --warnings-as-errors
 
-`mix test --include live` adds one real Claude Code turn (haiku). It uses a
+`mix test --include live` adds real Claude Code turns (haiku): one agent's
+round trip, and a soak that starts `TMEX_AGENTS_LIVE_AGENTS` (default 4)
+agents at once on one server and one config directory. It uses a
 private config directory: `TMEX_AGENTS_LIVE_CONFIG_DIR`, default
 `~/.local/state/tmex_agents/claude-live`, logged in once with
 `CLAUDE_CONFIG_DIR=<dir> claude auth login`. It never approves a dialog.
