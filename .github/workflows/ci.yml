@@ -109,7 +109,4 @@ jobs:
           otp-version: "29"
       - run: mix deps.get
       - run: mix docs --warnings-as-errors
-      # Hex refuses git dependencies; this step fails until tmex is on Hex
-      # and mix.exs depends on {:tmex, "~> 0.1"}.
       - run: mix hex.build --unpack
-        continue-on-error: true
