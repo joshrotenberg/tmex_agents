@@ -66,15 +66,11 @@ defmodule TmexAgents.ClaudeConcurrencyLiveTest do
 
     on_exit(fn -> Enum.each(agents, fn {a, _, _} -> TmexAgents.stop(a) end) end)
 
-    # Every folder was preseeded as trusted; no trust dialog blocks anyone.
-    claude_json = Path.join(ctx.config_dir, ".claude.json") |> File.read!() |> JSON.decode!()
-
-    for {_, _, work} <- agents do
-      {:ok, real} = TmexAgents.Claude.realpath(work)
-      assert get_in(claude_json, ["projects", real, "hasTrustDialogAccepted"]) == true
-    end
-
+    # No trust dialog blocks anyone: assert_ready fails on :blocked. The
+    # entries in .claude.json are only reported, because the CLI itself
+    # rewrites that file and can drop entries after startup (issue #10).
     Enum.each(agents, fn {a, _, _} -> assert_ready(a, 90_000) end)
+    report_trust(ctx.config_dir, agents)
 
     # Send to all at once; each must answer with its own word only.
     turns =
@@ -109,6 +105,18 @@ defmodule TmexAgents.ClaudeConcurrencyLiveTest do
     info = Tmex.Server.info(ctx.server)
     Enum.each(agents, fn {a, _, _} -> assert :ok = TmexAgents.stop(a) end)
     assert Path.wildcard(Path.join(info.dir, "agent-*")) == []
+  end
+
+  defp report_trust(config_dir, agents) do
+    claude_json = Path.join(config_dir, ".claude.json") |> File.read!() |> JSON.decode!()
+
+    missing =
+      Enum.reject(agents, fn {_, _, work} ->
+        {:ok, real} = TmexAgents.Claude.realpath(work)
+        get_in(claude_json, ["projects", real, "hasTrustDialogAccepted"]) == true
+      end)
+
+    IO.puts("\nsoak: #{length(agents)} agents ready, #{length(missing)} trust entries missing")
   end
 
   defp assert_ready(agent, timeout) do
