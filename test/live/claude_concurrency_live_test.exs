@@ -69,8 +69,8 @@ defmodule TmexAgents.ClaudeConcurrencyLiveTest do
     # No trust dialog blocks anyone: assert_ready fails on :blocked. The
     # entries in .claude.json are only reported, because the CLI itself
     # rewrites that file and can drop entries after startup (issue #10).
-    Enum.each(agents, fn {a, _, _} -> assert_ready(a, 90_000) end)
     report_trust(ctx.config_dir, agents)
+    Enum.each(agents, fn {a, _, _} -> assert_ready(a, 90_000) end)
 
     # Send to all at once; each must answer with its own word only.
     turns =
@@ -116,7 +116,7 @@ defmodule TmexAgents.ClaudeConcurrencyLiveTest do
         get_in(claude_json, ["projects", real, "hasTrustDialogAccepted"]) == true
       end)
 
-    IO.puts("\nsoak: #{length(agents)} agents ready, #{length(missing)} trust entries missing")
+    IO.puts("\nsoak: #{length(agents)} agents started, #{length(missing)} trust entries missing")
   end
 
   defp assert_ready(agent, timeout) do
