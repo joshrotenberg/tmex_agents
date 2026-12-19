@@ -1,11 +1,98 @@
 # tmex_agents
 
-Drive agent TUIs (Claude Code and Codex first) through tmux from Elixir, with
-the full interactive feature set, and let a person watch or take over at any
-time.
+Drive agent TUIs (Claude Code first, Codex next) through tmux from Elixir,
+with the full interactive feature set, and let a person watch or take over at
+any time. Built on [tmex](https://github.com/joshrotenberg/tmex).
 
-> Status: design. This README is the target for v0.1; nothing is implemented
-> yet. See [docs/design.md](docs/design.md). Built on [tmex](https://github.com/joshrotenberg/tmex).
+Status: v0.1, Claude Code handler only. Checked against Claude Code 2.1.352
+and tmux 3.8a. Requires Elixir 1.18+ on OTP 27+, tmux 3.5a+, `escript` on
+`PATH` (for the hook client) and `claude` 2.1.330 or later.
+
+## Install
+
+Not on Hex yet: it depends on tmex, which is not published yet. Until both
+are, use GitHub:
+
+```elixir
+def deps do
+  [
+    {:tmex_agents, github: "joshrotenberg/tmex_agents"}
+  ]
+end
+```
+
+Once published:
+
+<!-- x-release-please-start-version -->
+```elixir
+{:tmex_agents, "~> 0.1.0"}
+```
+<!-- x-release-please-end -->
+
+## Quick start
+
+```elixir
+# A private tmux server. :detached outlives the BEAM so a person can attach.
+{:ok, server} = Tmex.Server.start_link(mode: :detached, name: :agents)
+
+{:ok, agent} =
+  TmexAgents.start(server, TmexAgents.Claude,
+    cwd: "/work/repo",
+    model: "haiku",
+    config_dir: "~/.local/state/tmex_agents/claude-live",  # private; never ~/.claude
+    allowed_tools: ["Read", "Grep", "Glob"],
+    permission_requests: :ask,                     # default :deny
+    prompt: "Read the README and summarize it"   # first turn needs no typing
+  )
+
+# Wait for the turn to end; the answer comes from the Stop hook or session file.
+{:ok, %TmexAgents.Turn{status: :completed, text: text}} = TmexAgents.await(agent)
+
+# Next turn.
+{:ok, turn} = TmexAgents.send(agent, "Now list the open TODOs")
+{:ok, %TmexAgents.Turn{}} = TmexAgents.await(turn, timeout: :timer.minutes(10))
+
+# Slash commands, as a person would type them.
+:ok = TmexAgents.command(agent, "/compact")
+
+# Requests the agent is waiting on (permission prompts, questions), with
+# permission_requests: :ask. The default runs --permission-mode dontAsk.
+{:ok, [%TmexAgents.Request{id: id, kind: :permission, tool: "Write"}]} =
+  TmexAgents.pending(agent)
+:ok = TmexAgents.respond(agent, id, :allow_once)
+
+# Events: {:tmex_agents, agent, %TmexAgents.Event{}} for turn started, text,
+# tool use, request raised/resolved, person attached, exited, and exactly one
+# terminal :result or :error per turn.
+TmexAgents.subscribe(agent)
+
+# Let a person in. The driver stops typing while they hold the keyboard.
+TmexAgents.attach_command(agent)            # read-write
+TmexAgents.attach_command(agent, :watch)    # read-only
+:ok = TmexAgents.yield(agent)               # hand the keyboard over
+:ok = TmexAgents.reclaim(agent)             # take it back after reconciling
+
+TmexAgents.interrupt(agent)
+TmexAgents.stop(agent)
+```
+
+The first time, log in once in the private config directory (it is not your
+`~/.claude`), or pass credentials through `env:`:
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.local/state/tmex_agents/claude-live" claude auth login
+```
+
+Defaults:
+
+- **One shared config directory.** Agents that pass no `config_dir:` share
+  `$XDG_STATE_HOME/tmex_agents/claude-live` (else `~/.local/state/tmex_agents/claude-live`),
+  which holds the login and every session file. Pass `config_dir:` for a
+  separate directory; each needs its own login, because copying a logged-in
+  directory does not carry the login on macOS.
+- **Folder trust is preseeded.** `trust: :preseed` writes trust for `cwd`
+  into the private config directory, so the trust dialog never shows. With
+  `trust: :dialog` the agent blocks on the dialog until a person answers.
 
 ## Why drive the TUI
 
@@ -33,48 +120,6 @@ about where it cannot be.
 | Strict permissions by default | Agents run with an explicit allow list and no permission dialogs. Opt in with `permission_requests: :ask` to have prompts surfaced as requests. |
 | Versions are explicit | Each handler declares the CLI versions it was checked against and refuses others unless told otherwise. |
 
-## Usage (target API)
-
-```elixir
-{:ok, server} = Tmex.Server.start_link(mode: :detached, name: :agents)
-
-{:ok, agent} =
-  TmexAgents.start(server, TmexAgents.Claude,
-    cwd: "/work/repo",
-    model: "sonnet",
-    allowed_tools: ["Read", "Grep", "Glob"],
-    permission_requests: :ask,                     # default :deny
-    prompt: "Read the README and summarize it"   # first turn needs no typing
-  )
-
-# Wait for the turn to end; the answer comes from the Stop hook / session file.
-{:ok, %TmexAgents.Turn{status: :completed, text: text}} = TmexAgents.await(agent)
-
-# Next turn.
-{:ok, turn} = TmexAgents.send(agent, "Now list the open TODOs")
-{:ok, %TmexAgents.Turn{}} = TmexAgents.await(turn, timeout: :timer.minutes(10))
-
-# Slash commands, as a person would type them.
-:ok = TmexAgents.command(agent, "/compact")
-
-# Requests the agent is waiting on (permission prompts, questions).
-{:ok, [%TmexAgents.Request{id: id, kind: :permission, tool: "Write"}]} =
-  TmexAgents.pending(agent)
-:ok = TmexAgents.respond(agent, id, :allow_once)
-
-# Events: turn started/ended, request raised/resolved, person attached, died.
-TmexAgents.subscribe(agent)
-
-# Let a person in. The driver stops typing while they hold the keyboard.
-TmexAgents.attach_command(agent)            # read-write
-TmexAgents.attach_command(agent, :watch)    # read-only
-:ok = TmexAgents.yield(agent)               # hand the keyboard over
-:ok = TmexAgents.reclaim(agent)             # take it back after reconciling
-
-TmexAgents.interrupt(agent)
-TmexAgents.stop(agent)
-```
-
 ## Handlers
 
 A handler knows one CLI: how to launch it, what its screens look like, where
@@ -90,11 +135,27 @@ Handlers ship recorded screen fixtures per CLI version, and the package ships
 the tool to record new ones, so a handler can be refreshed after a CLI
 release without guessing.
 
+Record fixtures from your installed Claude Code (a throwaway private config
+directory and a private tmux server; nothing of yours is touched):
+
+```sh
+mix tmex_agents.record                      # screens that need no login
+mix tmex_agents.record --auth-dir DIR       # plus model turns, permission dialog
+```
+
+`DIR` is a private config directory you have logged into once with
+`CLAUDE_CONFIG_DIR=DIR claude auth login`. Use the shared default, so the
+one login covers agents, the live test and the recorder:
+
+```sh
+mix tmex_agents.record --auth-dir ~/.local/state/tmex_agents/claude-live
+```
+
 ## gen_agent
 
 tmex_agents is standalone, but its API is shaped so a `GenAgent.Backend`
 adapter is thin: a TUI agent can sit next to gen_agent's other backends. See
-[docs/design.md](docs/design.md#gen_agent-fit).
+[docs/design.md](https://github.com/joshrotenberg/tmex_agents/blob/main/docs/design.md#gen_agent-fit).
 
 ## Non-goals
 
@@ -103,6 +164,26 @@ adapter is thin: a TUI agent can sit next to gen_agent's other backends. See
 - Hiding that some things are unknowable through a TUI (for example, whether
   a prompt sent mid-turn steered the turn or started a new one).
 
+## Documentation
+
+API reference on [HexDocs](https://hexdocs.pm/tmex_agents) once published.
+Design notes and decisions are in
+[docs/design.md](https://github.com/joshrotenberg/tmex_agents/blob/main/docs/design.md)
+(not published to Hex). The rules cite the notes "Driving the Claude Code and
+Codex TUIs through tmux" (D, C, T sections).
+
+## Development
+
+    mix deps.get
+    mix quality          # hex.audit, unused deps, format, compile -Werror, credo --strict, tests
+    mix quality.types    # Dialyzer
+    mix docs --warnings-as-errors
+    mix test --include live   # one real Claude Code turn; see AGENTS.md
+
+Driver tests run a fake agent program (`test/support/fake_claude.py`) in a
+private tmux server. See [AGENTS.md](https://github.com/joshrotenberg/tmex_agents/blob/main/AGENTS.md)
+for conventions and releasing.
+
 ## License
 
-MIT.
+MIT. See [LICENSE](https://github.com/joshrotenberg/tmex_agents/blob/main/LICENSE).
