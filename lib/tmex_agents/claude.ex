@@ -475,7 +475,7 @@ defmodule TmexAgents.Claude do
   defp rule_below?(rows, i, n) do
     rows
     |> Enum.slice((i + 1)..min(i + 40, n - 1)//1)
-    |> Enum.drop_while(&String.starts_with?(&1, "  "))
+    |> Enum.drop_while(&(String.starts_with?(&1, "  ") or String.trim(&1) == ""))
     |> List.first()
     |> then(&(&1 != nil and Screen.rule?(&1)))
   end
