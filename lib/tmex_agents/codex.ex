@@ -176,11 +176,28 @@ defmodule TmexAgents.Codex do
   defp codex_home(opts) do
     dir = Keyword.get_lazy(opts, :codex_home, &default_codex_home/0) |> Path.expand()
 
-    with :ok <- File.mkdir_p(dir),
-         {:ok, real} <- TmexAgents.Claude.realpath(dir) do
-      if real in protected_homes(), do: {:error, {:refused_codex_home, dir}}, else: {:ok, real}
+    # Checked before anything is created, so a link to a missing ~/.codex
+    # is refused too, then again on the resolved path.
+    with :ok <- refuse(link_target(dir), dir),
+         :ok <- File.mkdir_p(dir),
+         {:ok, real} <- TmexAgents.Claude.realpath(dir),
+         :ok <- refuse(real, dir) do
+      {:ok, real}
     end
   end
+
+  defp refuse(path, dir),
+    do: if(protected?(path), do: {:error, {:refused_codex_home, dir}}, else: :ok)
+
+  defp link_target(dir) do
+    case File.read_link(dir) do
+      {:ok, target} -> Path.expand(target, Path.dirname(dir))
+      _ -> dir
+    end
+  end
+
+  defp protected?(path),
+    do: path in protected_homes() or path in [Path.expand("~/.codex"), Path.expand("~")]
 
   defp protected_homes do
     for p <- [Path.expand("~/.codex"), Path.expand("~")] do
