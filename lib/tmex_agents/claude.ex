@@ -26,6 +26,8 @@ defmodule TmexAgents.Claude do
       trust dialog blocks the agent until someone answers it.
     * `:env` - extra environment (for example `ANTHROPIC_API_KEY`). Sensitive.
     * `:settings` - extra settings merged into the `--settings` file.
+    * `:mcp_servers` - a map of MCP server definitions (name to `command`,
+      `args`, `env`) passed with `--strict-mcp-config`; default none.
     * `:command` - the program as a list, default `["claude"]` (tests use a fake).
     * `:check_version` - probe `--version` and refuse versions outside
       `versions/0` (default `true`; `false` skips the probe).
@@ -74,7 +76,7 @@ defmodule TmexAgents.Claude do
             "--setting-sources=",
             "--strict-mcp-config",
             "--mcp-config",
-            ~s({"mcpServers":{}}),
+            mcp_config(opts),
             "--settings",
             settings_file
           ] ++ prompt_args(opts)
@@ -320,6 +322,12 @@ defmodule TmexAgents.Claude do
     with :ok <- File.write(file, JSON.encode!(settings)),
          :ok <- File.chmod(file, 0o600),
          do: {:ok, file}
+  end
+
+  defp mcp_config(opts) do
+    case Keyword.get(opts, :mcp_servers, %{}) do
+      servers when is_map(servers) -> JSON.encode!(%{"mcpServers" => servers})
+    end
   end
 
   defp session_args(opts, session_id) do
