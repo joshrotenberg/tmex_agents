@@ -68,6 +68,13 @@ defmodule TmexAgents.ClaudeClassifyTest do
     assert {:draft, "1. first\n2. second"} = Claude.classify(screen(rows))
   end
 
+  test "a multi-line draft with a blank line is still a draft" do
+    rows = [@rule, "❯ Reply from b to prompt p-2:", "", "  AB-1", @rule, "  footer"]
+    assert {:draft, draft} = Claude.classify(screen(rows))
+    assert draft =~ "Reply from b to prompt p-2:"
+    assert draft =~ "AB-1"
+  end
+
   test "an unknown screen with no composer is :unknown" do
     assert Claude.classify(screen(["$ ", ""])) == :unknown
   end
