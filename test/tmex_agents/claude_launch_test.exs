@@ -65,6 +65,21 @@ defmodule TmexAgents.ClaudeLaunchTest do
     assert Enum.take(argv, -2) == ["--", "-starts with dash"]
   end
 
+  test "mcp_servers: passed as the --mcp-config JSON, none by default", ctx do
+    {:ok, l} = launch(ctx, [])
+    assert after_flag(l.argv, "--mcp-config") |> JSON.decode!() == %{"mcpServers" => %{}}
+
+    srv = %{"command" => "python3", "args" => ["c.py", "mcp"], "env" => %{"T" => "x"}}
+    {:ok, l} = launch(ctx, mcp_servers: %{"bank" => srv})
+
+    assert after_flag(l.argv, "--mcp-config") |> JSON.decode!() ==
+             %{"mcpServers" => %{"bank" => srv}}
+
+    assert "--strict-mcp-config" in l.argv
+  end
+
+  defp after_flag(argv, flag), do: argv |> Enum.drop_while(&(&1 != flag)) |> Enum.at(1)
+
   test "permission_requests: :ask uses default mode and wires PermissionRequest", ctx do
     {:ok, l} = launch(ctx, permission_requests: :ask)
 
