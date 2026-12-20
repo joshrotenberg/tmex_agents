@@ -49,12 +49,32 @@ private config directory: `TMEX_AGENTS_LIVE_CONFIG_DIR`, default
 ## Conventions
 
 - Conventional Commits for commits and PR titles (release-please reads them).
-- No AI attribution lines in commits or PRs.
 - Public functions get `@doc` and `@spec`.
 - Never use or modify the user's own Claude config (`~/.claude`, `~/.claude.json`), sessions or tmux server, in code or tests.
 - The screen gates input only. Never read answers or turn ends from it.
 - Screen rules come from recorded captures. Re-record fixtures after a CLI upgrade with `mix tmex_agents.record`; a rule written from a description is marked hand-written in its test.
 - Every turn ends in exactly one terminal event; never retry Enter.
+
+<!-- workflow:begin (copied from Josh's standards; do not edit inside the markers) -->
+## Workflow
+
+- Never commit to `main`. Branch from current `main` as `<type>/<slug>`, using a Conventional Commits type.
+- Before starting on an issue, check for an open PR that references it or an assignee. If either exists, the issue is taken: do not start.
+- Claim an issue by pushing the branch and opening a draft PR at once, before implementing. The body says `Closes #N` and states the plan. The open draft PR is the claim.
+- Work without an issue also opens a draft PR early, with the plan in the body.
+- To give up a claim, close the draft PR with a one-line reason. A draft PR with no commits or comments for 14 days may be taken over after a comment on it.
+- Run the gate before every push. Push only when it passes.
+- Mark the PR ready when the work is complete and CI is green. Keep the PR body current with what was actually done.
+- Agents merge their own ready PRs. The owner merges contributor PRs and any PR that significantly changes behavior.
+- Contributor issues and PRs: review them locally and report to the owner. No public replies, reviews, labels or triage.
+- One subject per PR. Unrelated fixes get their own issue or PR.
+- Conventional Commits for commit subjects and PR titles. Breaking changes use `!` or a `BREAKING CHANGE:` footer.
+- Never change the git author or committer. No `Co-Authored-By` or other author trailers, and no AI attribution lines in commits, PRs or issues.
+- Write commits, PRs and issues as the author. Never refer to the owner in the third person.
+- Issues and PRs use the standard headers. Feature: Problem, Proposal, Done when, Notes. Bug: What happened, Expected, Steps to reproduce, Environment. PR: `Closes #N`, Plan (while draft), Summary, Changes, Testing, Notes. Drop a section that does not apply.
+- Never force-push `main` or a branch someone else is working on.
+- Commits, PRs, issues and docs: plain factual sentences, no em dashes, no marketing tone.
+<!-- workflow:end -->
 
 ## Releasing
 
