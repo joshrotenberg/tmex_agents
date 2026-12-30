@@ -88,7 +88,7 @@ defmodule TmexAgents.Agent do
       state =
         case Keyword.get(opts, :prompt) do
           nil -> state
-          p -> new_turn(state, p, :api, offset, :submitted) |> elem(0)
+          p -> new_turn(state, p, :api, offset, initial_prompt_status(launch)) |> elem(0)
         end
 
       Process.send_after(self(), :tick, @tick_ms)
@@ -98,6 +98,9 @@ defmodule TmexAgents.Agent do
       {:error, reason} -> {:stop, reason}
     end
   end
+
+  defp initial_prompt_status(%{resume?: true}), do: :queued
+  defp initial_prompt_status(_launch), do: :submitted
 
   @doc false
   def hook_client do
@@ -142,7 +145,7 @@ defmodule TmexAgents.Agent do
     with :ok <- check_text(text, kind),
          :ok <- check_ready(s),
          {:ok, s} <- clean_boundary(s) do
-      start_send(s, text, kind, from)
+      {:noreply, start_send(s, text, kind, from)}
     else
       {:error, reason, s} -> {:reply, {:error, :not_sent, reason}, s}
       {:error, reason} -> {:reply, {:error, :not_sent, reason}, s}
@@ -217,10 +220,18 @@ defmodule TmexAgents.Agent do
 
   defp call(:yield, _from, s) do
     cond do
-      s.pending_send != nil -> {:reply, {:error, :sending}, s}
-      s.status == :stopped -> {:reply, {:error, :stopped}, s}
-      s.block == :resume_session_mismatch -> {:reply, {:error, :resume_session_mismatch}, s}
-      true -> {:reply, :ok, s |> Map.put(:lease, :human) |> set_status(:yielded)}
+      s.pending_send != nil ->
+        {:reply, {:error, :sending}, s}
+
+      s.status == :stopped ->
+        {:reply, {:error, :stopped}, s}
+
+      s.block == :resume_session_mismatch ->
+        {:reply, {:error, :resume_session_mismatch}, s}
+
+      true ->
+        {:reply, :ok,
+         s |> Map.put(:lease, :human) |> set_status(:yielded) |> fail_queued(:yielded)}
     end
   end
 
@@ -285,12 +296,7 @@ defmodule TmexAgents.Agent do
 
   defp start_send(s, text, kind, from) do
     offset = Follower.position(s.follower)
-
-    {s, turn_id} =
-      case kind do
-        :prompt -> new_turn(s, text, :api, offset, :sending)
-        :command -> {s, nil}
-      end
+    {s, turn_id} = send_turn(s, text, kind, offset)
 
     pane = s.pane
     handler = s.handler
@@ -302,7 +308,24 @@ defmodule TmexAgents.Agent do
       end)
 
     s = %{s | pending_send: %{from: from, ref: task.ref, kind: kind, turn: turn_id, text: text}}
-    {:noreply, s |> touch() |> set_status(:busy)}
+    s |> touch() |> set_status(:busy)
+  end
+
+  defp send_turn(%{turn: %Turn{status: :queued} = turn} = s, _text, :prompt, offset),
+    do: {put_turn(s, %{turn | status: :sending, offset: offset, started_at: now()}), turn.id}
+
+  defp send_turn(s, text, :prompt, offset), do: new_turn(s, text, :api, offset, :sending)
+  defp send_turn(s, _text, :command, _offset), do: {s, nil}
+
+  defp send_resume_prompt(%{turn: %Turn{prompt: text}} = s) do
+    with :ok <- check_text(text, :prompt),
+         {:ok, %{status: :starting, turn: %Turn{status: :queued}} = s} <- clean_boundary(s) do
+      start_send(s, text, :prompt, nil)
+    else
+      {:error, reason, s} -> fail_queued(s, reason)
+      {:error, reason} -> fail_queued(s, reason)
+      {:ok, s} -> s
+    end
   end
 
   defp send_interrupt(s) do
@@ -311,6 +334,9 @@ defmodule TmexAgents.Agent do
       other -> other
     end
   end
+
+  defp send_done(%{status: :stopped, pending_send: %{from: nil}} = s, _outcome),
+    do: %{s | pending_send: nil}
 
   defp send_done(s, outcome) do
     %{from: from, kind: kind, turn: turn_id} = s.pending_send
@@ -325,18 +351,26 @@ defmodule TmexAgents.Agent do
         %{s | stable_ready: nil}
 
       {_, {:error, :not_sent, reason}} ->
-        GenServer.reply(from, {:error, :not_sent, reason})
-        s |> drop_turn(turn_id) |> set_status(:ready)
+        s |> refuse_send(from, turn_id, :not_sent, reason) |> set_status(:ready)
 
       {_, {:error, :not_submitted, reason}} ->
-        GenServer.reply(from, {:error, :not_submitted, reason})
-        s |> drop_turn(turn_id) |> block({:draft_left, reason})
+        s |> block({:draft_left, reason}) |> refuse_send(from, turn_id, :not_submitted, reason)
 
       {_, {:error, :indeterminate, reason}} ->
-        GenServer.reply(from, {:error, :indeterminate, reason})
-        s |> finish(:indeterminate, :indeterminate) |> block({:indeterminate, reason})
+        send_reply(from, {:error, :indeterminate, reason})
+        s |> block({:indeterminate, reason}) |> finish(:indeterminate, :indeterminate)
     end
   end
+
+  defp refuse_send(s, nil, _turn_id, kind, reason), do: finish(s, :failed, {kind, reason})
+
+  defp refuse_send(s, from, turn_id, kind, reason) do
+    GenServer.reply(from, {:error, kind, reason})
+    drop_turn(s, turn_id)
+  end
+
+  defp send_reply(nil, _result), do: :ok
+  defp send_reply(from, result), do: GenServer.reply(from, result)
 
   defp prompt_sent(s, from, turn_id) do
     turn = s.turn
@@ -344,7 +378,7 @@ defmodule TmexAgents.Agent do
     cond do
       turn && turn.id == turn_id && s.tmeta.delivered? ->
         s = put_turn(s, %{turn | status: :running})
-        GenServer.reply(from, {:ok, public(s.turn)})
+        send_reply(from, {:ok, public(s.turn)})
         emit(s, :turn_started, %{origin: :api, prompt: turn.prompt}, turn.id)
 
       turn && turn.id == turn_id ->
@@ -354,7 +388,7 @@ defmodule TmexAgents.Agent do
 
       true ->
         # The turn already ended (pane died); report what happened.
-        GenServer.reply(from, {:error, :indeterminate, :turn_ended_before_delivery})
+        send_reply(from, {:error, :indeterminate, :turn_ended_before_delivery})
         s
     end
   end
@@ -439,14 +473,10 @@ defmodule TmexAgents.Agent do
 
   defp apply_event(s, %Event{type: :session_start, data: %{session_id: reported}})
        when resume_pending?(s) and reported != s.launch.session_id do
-    s
-    |> block(:resume_session_mismatch)
-    |> finish(:indeterminate, :resume_session_mismatch)
+    s |> block(:resume_session_mismatch) |> fail_queued(:resume_session_mismatch)
   end
 
   defp apply_event(s, %Event{type: :session_start, data: d}) do
-    s = %{s | started?: true}
-
     # A CLI that assigns the session id itself (Codex) reports it here, and
     # again whenever it switches threads.
     assigned? = Map.get(s.handler.capabilities(), :session_id) == :assigned
@@ -456,17 +486,13 @@ defmodule TmexAgents.Agent do
         do: %{s | launch: %{s.launch | session_id: d.session_id}},
         else: s
 
-    s =
-      if is_binary(d.transcript_path) and d.transcript_path != s.follower.path do
-        %{s | follower: Follower.switch(s.follower, d.transcript_path)}
-      else
-        s
-      end
-
-    emit(s, :session, d)
+    follower = session_follower(s, d.transcript_path)
+    emit(%{s | started?: true, follower: follower}, :session, d)
   end
 
   defp apply_event(s, %Event{type: type, data: d}) when type in [:prompt_submitted, :prompt] do
+    s = fail_queued(s, :turn_open)
+
     case s.turn do
       %Turn{status: st} = t when st in [:sending, :submitted] ->
         merged? = normalize(d.text) != normalize(t.prompt)
@@ -541,6 +567,15 @@ defmodule TmexAgents.Agent do
 
   defp apply_event(s, _), do: s
 
+  defp session_follower(s, path) when is_binary(path) and path != s.follower.path do
+    # The initial resume hook can point to an existing transcript elsewhere.
+    if resume_pending?(s),
+      do: Follower.new(path, file_size(path)),
+      else: Follower.switch(s.follower, path)
+  end
+
+  defp session_follower(s, _path), do: s.follower
+
   defp deliver(s, %Turn{status: :sending} = t),
     do: s |> put_turn(t) |> put_meta(:delivered?, true)
 
@@ -554,7 +589,7 @@ defmodule TmexAgents.Agent do
   defp reply_pending(s, msg) do
     case Map.pop(s, :reply_to) do
       {{_id, from}, s} ->
-        GenServer.reply(from, msg)
+        send_reply(from, msg)
         s
 
       {nil, s} ->
@@ -594,6 +629,11 @@ defmodule TmexAgents.Agent do
   defp drop_turn(s, _), do: s
 
   defp put_meta(s, key, value), do: %{s | tmeta: Map.put(s.tmeta, key, value)}
+
+  defp fail_queued(%{turn: %Turn{status: :queued}} = s, reason),
+    do: finish(s, :failed, {:not_sent, reason})
+
+  defp fail_queued(s, _reason), do: s
 
   defp add_text(s, mid, text) do
     texts = s.tmeta.texts
@@ -639,7 +679,9 @@ defmodule TmexAgents.Agent do
         turns: Enum.take([t | s.turns], @keep_turns)
     }
 
-    if s.status in [:stopped, :blocked, :yielded], do: s, else: set_status(s, :ready)
+    if s.exit != nil or s.status in [:stopped, :blocked, :yielded],
+      do: s,
+      else: set_status(s, :ready)
   end
 
   defp end_usage(s) do
@@ -690,7 +732,11 @@ defmodule TmexAgents.Agent do
 
       {:error, :truncated, f} ->
         Logger.warning("tmex_agents: session file shrank: #{f.path}")
-        s |> finish(:indeterminate, :file_truncated) |> block(:file_truncated)
+
+        s
+        |> block(:file_truncated)
+        |> fail_queued(:file_truncated)
+        |> finish(:indeterminate, :file_truncated)
     end
   end
 
@@ -743,7 +789,7 @@ defmodule TmexAgents.Agent do
   defp exited(s, detail) do
     detail = resume_exit_detail(s, detail)
     s = %{s | exit: detail}
-    s = finish(s, :exited, {:exited, detail})
+    s = s |> fail_queued({:exited, detail}) |> finish(:exited, {:exited, detail})
     s = emit(s, :exited, detail)
     set_status(s, :stopped)
   end
@@ -774,7 +820,7 @@ defmodule TmexAgents.Agent do
 
     cond do
       elapsed > Keyword.get(s.opts, :startup_timeout_ms, 60_000) ->
-        block(s, :startup_timeout)
+        s |> block(:startup_timeout) |> fail_queued(:startup_timeout)
 
       rem(s.tick, 2) == 1 ->
         s
@@ -813,6 +859,11 @@ defmodule TmexAgents.Agent do
     s |> block({:dialog, kind, meta}) |> emit(:dialog, %{kind: kind, meta: meta})
   end
 
+  defp starting_screen(%{started?: true, turn: %Turn{status: :queued}} = s, :ready),
+    do: send_resume_prompt(s)
+
+  defp starting_screen(%{turn: %Turn{status: :queued}} = s, :busy), do: s
+
   defp starting_screen(%{started?: true} = s, :ready) do
     if s.turn, do: set_status(s, :busy), else: set_status(s, :ready)
   end
@@ -845,6 +896,9 @@ defmodule TmexAgents.Agent do
   defp starting_screen(s, _), do: s
 
   defp dialog_screen(s, screen) when resume_pending?(s) and screen in [:ready, :busy],
+    do: set_status(s, :starting)
+
+  defp dialog_screen(%{turn: %Turn{status: :queued}} = s, screen) when screen in [:ready, :busy],
     do: set_status(s, :starting)
 
   defp dialog_screen(s, :ready) do

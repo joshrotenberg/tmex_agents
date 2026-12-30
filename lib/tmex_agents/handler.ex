@@ -36,11 +36,14 @@ defmodule TmexAgents.Handler do
           | :unknown
 
   @doc """
-  Build the launch: argv (a list; the first prompt after `--`), environment
-  to set, variables to unset, and the session id and file when known. May
-  write private config (pre-seeding). `bridge` says how hooks reach the
-  agent. Set `:resume?` for an explicit resume that expects a session-start
-  hook, so an exit before that hook can report `:resume_unconfirmed`.
+  Build the launch arguments, environment and session metadata. Include a
+  new session's first prompt after `--` in argv. Launch may write private
+  config for pre-seeding. `bridge` says how hooks reach the agent.
+
+  Set `:resume?` for an explicit resume that expects a session-start hook,
+  so an exit before that hook can report `:resume_unconfirmed`.
+  A resume launch omits `:prompt` from argv. The driver queues it for a
+  guarded send after the hook confirms the session and the composer is ready.
   """
   @callback launch(opts :: keyword(), bridge()) :: {:ok, launch()} | {:error, term()}
 

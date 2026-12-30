@@ -45,6 +45,8 @@ cfg = os.environ.get("CLAUDE_CONFIG_DIR", os.path.expanduser("~/.fake-claude"))
 cwd = os.path.realpath(os.getcwd())
 slug = re.sub(r"[^A-Za-z0-9]", "-", cwd)
 session_file = os.path.join(cfg, "projects", slug, session_id + ".jsonl")
+if resume_id:
+    session_file = os.environ.get("TMEX_FAKE_RESUME_TRANSCRIPT", session_file)
 os.makedirs(os.path.dirname(session_file), exist_ok=True)
 
 out = sys.stdout
@@ -179,6 +181,15 @@ def main():
     out.write("\x1b[?1049h\x1b[?2004h")
     try:
         hook("SessionStart", {"source": "resume" if resume_id else "startup", "model": opt("--model") or "fake"})
+        resume_release = os.environ.get("TMEX_FAKE_RESUME_RELEASE")
+        if resume_id and resume_release:
+            out.write("Waiting to draw the composer")
+            out.flush()
+            deadline = time.monotonic() + 15
+            while not os.path.exists(resume_release):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("test did not release the composer")
+                time.sleep(0.02)
         draw()
         if prompt:
             submit(prompt)
