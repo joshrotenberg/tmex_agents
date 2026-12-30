@@ -27,6 +27,9 @@ defmodule TmexAgents.Agent do
   @stop_hold_ms 1_000
   @keep_turns 20
 
+  defguardp resume_pending?(s)
+            when s.started? == false and is_map_key(s.launch, :resume?) and s.launch.resume?
+
   @doc false
   def start_link({server, handler, opts}),
     do: GenServer.start_link(__MODULE__, {server, handler, opts})
@@ -201,6 +204,9 @@ defmodule TmexAgents.Agent do
     {:reply, Tmex.attach_command(s.pane, readonly: mode == :watch), s}
   end
 
+  defp call(:interrupt, _from, s) when resume_pending?(s) and s.status != :stopped,
+    do: {:reply, {:error, :not_sent, :resume_unconfirmed}, s}
+
   defp call(:interrupt, _from, s) do
     if s.status == :stopped do
       {:reply, {:error, :not_sent, :stopped}, s}
@@ -213,9 +219,13 @@ defmodule TmexAgents.Agent do
     cond do
       s.pending_send != nil -> {:reply, {:error, :sending}, s}
       s.status == :stopped -> {:reply, {:error, :stopped}, s}
+      s.block == :resume_session_mismatch -> {:reply, {:error, :resume_session_mismatch}, s}
       true -> {:reply, :ok, s |> Map.put(:lease, :human) |> set_status(:yielded)}
     end
   end
+
+  defp call(:reclaim, _from, s) when resume_pending?(s) and s.status != :stopped,
+    do: {:reply, {:error, :resume_unconfirmed}, s}
 
   defp call(:reclaim, _from, %{status: :yielded} = s) do
     s = %{s | lease: :reconciling} |> read_file()
@@ -356,6 +366,14 @@ defmodule TmexAgents.Agent do
   @impl true
   def handle_info(message, s), do: message |> receive_info(s) |> publish_status(s)
 
+  defp receive_info({:hook, conn, ref, event, _payload, _pane}, s)
+       when resume_pending?(s) and
+              (event != "SessionStart" or s.block == :resume_session_mismatch or
+                 s.status == :stopped) do
+    send(conn, {:hook_reply, ref, ""})
+    {:noreply, s}
+  end
+
   defp receive_info({:hook, conn, ref, event, payload, _pane}, s) do
     events = s.handler.hook_event(event, payload)
 
@@ -418,6 +436,13 @@ defmodule TmexAgents.Agent do
   ## Events
 
   defp apply_events(s, events), do: Enum.reduce(events, s, &apply_event(&2, &1))
+
+  defp apply_event(s, %Event{type: :session_start, data: %{session_id: reported}})
+       when resume_pending?(s) and reported != s.launch.session_id do
+    s
+    |> block(:resume_session_mismatch)
+    |> finish(:indeterminate, :resume_session_mismatch)
+  end
 
   defp apply_event(s, %Event{type: :session_start, data: d}) do
     s = %{s | started?: true}
@@ -653,6 +678,8 @@ defmodule TmexAgents.Agent do
 
   ## Periodic checks
 
+  defp read_file(s) when resume_pending?(s), do: s
+
   defp read_file(s) do
     case Follower.read(s.follower, s.handler) do
       {:ok, f, []} ->
@@ -792,6 +819,8 @@ defmodule TmexAgents.Agent do
 
   defp starting_screen(%{started?: true} = s, :busy), do: set_status(s, :busy)
 
+  defp starting_screen(s, _screen) when resume_pending?(s), do: s
+
   # A CLI whose SessionStart hook fires only on the first prompt (Codex):
   # ready once the idle screen has held for a moment.
   defp starting_screen(%{started?: false} = s, :ready) do
@@ -814,6 +843,9 @@ defmodule TmexAgents.Agent do
   # The idle screen must hold: any other sample restarts the wait.
   defp starting_screen(%{started?: false} = s, _), do: %{s | stable_ready: nil}
   defp starting_screen(s, _), do: s
+
+  defp dialog_screen(s, screen) when resume_pending?(s) and screen in [:ready, :busy],
+    do: set_status(s, :starting)
 
   defp dialog_screen(s, :ready) do
     s |> Map.put(:block, nil) |> set_status(if s.turn, do: :busy, else: :ready)
@@ -845,6 +877,8 @@ defmodule TmexAgents.Agent do
       _ -> :unknown
     end
   end
+
+  defp shutdown_pane(s) when resume_pending?(s), do: s
 
   defp shutdown_pane(%{exit: nil} = s) do
     _ = Tmex.keys(s.pane, s.handler.keys(:stop), interval_ms: 300)
