@@ -1,0 +1,69 @@
+defmodule TmexAgents.ClaudeResumeTest do
+  use TmexAgents.AgentCase, async: true
+
+  alias TmexAgents.{Event, Status, Turn}
+
+  test "an explicit resume follows new turns in the saved transcript", ctx do
+    original = start_fake(ctx, prompt: "before restart")
+
+    assert {:ok, %Turn{status: :completed, text: "echo: before restart"}} =
+             TmexAgents.await(original, timeout: 10_000)
+
+    %{pane: original_pane, session_id: id, session_file: path} = TmexAgents.info(original)
+    assert :ok = TmexAgents.stop(original)
+    assert {:error, _, _} = Tmex.capture(original_pane)
+
+    history = File.read!(path)
+    offset = byte_size(history)
+    assert [_, %{"type" => "assistant", "uuid" => previous_answer}] = records(history)
+
+    {:ok, server} = GenServer.start(Tmex.Server, mode: :owned, size: {100, 30})
+    on_exit(fn -> Tmex.Server.stop(server) end)
+    resumed = start_fake(%{ctx | server: server}, resume: id)
+
+    assert %{pane: pane, session_id: ^id, session_file: ^path} = wait_status(resumed, :ready)
+    assert pane.socket != original_pane.socket
+
+    assert %Status{status: :ready, turn: nil, last_turn: nil} =
+             TmexAgents.subscribe_status(resumed)
+
+    assert {:error, :no_turn} = TmexAgents.await(resumed)
+    assert File.read!(path) == history
+    assert :ok = TmexAgents.subscribe(resumed)
+
+    # The resumed fixture sends the prompt hook and appends the answer without a Stop hook.
+    prompt = "nohook after restart"
+    answer = "echo: " <> prompt
+
+    assert {:ok, %Turn{status: :running, offset: ^offset} = turn} =
+             TmexAgents.send(resumed, prompt)
+
+    assert {:ok, %Turn{status: :completed, text: ^answer, usage: %{"output_tokens" => 3}}} =
+             TmexAgents.await(turn, timeout: 10_000)
+
+    events = events(resumed)
+
+    assert [%Event{type: :result, data: %{text: ^answer}}] =
+             Enum.filter(events, &Event.terminal?/1)
+
+    assert %Event{source: :file, data: %{text: ^answer}} = Enum.find(events, &(&1.type == :text))
+
+    assert {^history, appended} = :erlang.split_binary(File.read!(path), offset)
+
+    assert [
+             %{
+               "type" => "user",
+               "parentUuid" => ^previous_answer,
+               "sessionId" => ^id,
+               "message" => %{"content" => ^prompt}
+             },
+             %{"type" => "assistant", "sessionId" => ^id}
+           ] = records(appended)
+  end
+
+  defp records(data) do
+    data
+    |> String.split("\n", trim: true)
+    |> Enum.map(&JSON.decode!/1)
+  end
+end
