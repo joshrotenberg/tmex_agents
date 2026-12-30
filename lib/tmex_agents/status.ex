@@ -15,6 +15,15 @@ defmodule TmexAgents.Status do
 
   alias TmexAgents.Turn
 
+  @labels %{
+    starting: "Starting",
+    ready: "Ready",
+    busy: "Working",
+    blocked: "Blocked",
+    yielded: "Human control",
+    stopped: "Stopped"
+  }
+
   @enforce_keys [:status, :lease, :pane]
   defstruct @enforce_keys ++
               [
@@ -47,4 +56,14 @@ defmodule TmexAgents.Status do
           writable_clients: non_neg_integer(),
           exit: exit() | nil
         }
+
+  @doc "A short display label. Pending permission and question requests take priority."
+  @spec label(t()) :: String.t()
+  def label(%__MODULE__{pending: pending, status: status}) do
+    cond do
+      Enum.any?(pending, &(&1.kind == :permission)) -> "Waiting for permission"
+      Enum.any?(pending, &(&1.kind == :question)) -> "Waiting for an answer"
+      true -> Map.fetch!(@labels, status)
+    end
+  end
 end

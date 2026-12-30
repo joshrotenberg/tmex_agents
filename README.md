@@ -114,6 +114,26 @@ the active and last finished turn, pending request summaries, and pane exit
 information. Use `pending/1` for full request details and `await/2` for turn
 results. Use `unsubscribe_status/1` to stop status updates.
 
+#### Show status in tmux
+
+Start the indicator for an agent you want to watch:
+
+```elixir
+{:ok, indicator} = TmexAgents.TmuxStatus.start_link(agent)
+```
+
+In the agent's tmux window, open the tmux command prompt (normally
+`Ctrl-b :`) and run these two commands:
+
+```tmux
+set-option -w pane-border-status top
+set-option -p pane-border-format '#{?pane_dead,Stopped,#{?#{==:#{@tmex_agent_status_pid},#{pane_pid}},#{@tmex_agent_status},#{pane_title}}}'
+```
+
+The border shows **Waiting for permission** when a request is pending,
+including when the indicator joins after the request arrived. It changes
+as the agent resumes or finishes. Stop publishing with `GenServer.stop(indicator)`.
+
 ## Why drive the TUI
 
 Both CLIs also have structured modes (`claude -p`, stream-json, `codex exec`,
