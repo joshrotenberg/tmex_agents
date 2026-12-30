@@ -21,6 +21,7 @@ defmodule TmexAgents.Agent do
 
   alias TmexAgents.{Event, Follower, Hooks.Bridge, Request, Send, Turn}
 
+  @ready_hold_ms 1_500
   @tick_ms 200
   @settle_end_ms 400
   @stop_hold_ms 1_000
@@ -411,6 +412,15 @@ defmodule TmexAgents.Agent do
   defp apply_event(s, %Event{type: :session_start, data: d}) do
     s = %{s | started?: true}
 
+    # A CLI that assigns the session id itself (Codex) reports it here, and
+    # again whenever it switches threads.
+    assigned? = Map.get(s.handler.capabilities(), :session_id) == :assigned
+
+    s =
+      if is_binary(d.session_id) and (s.launch.session_id == nil or assigned?),
+        do: %{s | launch: %{s.launch | session_id: d.session_id}},
+        else: s
+
     s =
       if is_binary(d.transcript_path) and d.transcript_path != s.follower.path do
         %{s | follower: Follower.switch(s.follower, d.transcript_path)}
@@ -765,6 +775,28 @@ defmodule TmexAgents.Agent do
   end
 
   defp starting_screen(%{started?: true} = s, :busy), do: set_status(s, :busy)
+
+  # A CLI whose SessionStart hook fires only on the first prompt (Codex):
+  # ready once the idle screen has held for a moment.
+  defp starting_screen(%{started?: false} = s, :ready) do
+    if Map.get(s.handler.capabilities(), :ready_without_hook, false) do
+      cond do
+        s.stable_ready == nil ->
+          %{s | stable_ready: now()}
+
+        now() - s.stable_ready >= @ready_hold_ms ->
+          %{s | stable_ready: nil, started?: true} |> set_status(:ready)
+
+        true ->
+          s
+      end
+    else
+      s
+    end
+  end
+
+  # The idle screen must hold: any other sample restarts the wait.
+  defp starting_screen(%{started?: false} = s, _), do: %{s | stable_ready: nil}
   defp starting_screen(s, _), do: s
 
   defp dialog_screen(s, :ready) do
