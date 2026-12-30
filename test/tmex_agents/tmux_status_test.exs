@@ -2,7 +2,7 @@ defmodule TmexAgents.TmuxStatusTest do
   use TmexAgents.AgentCase, async: true
 
   alias Tmex.Transport.Cmd
-  alias TmexAgents.{Request, TmuxStatus, Turn}
+  alias TmexAgents.{Claude, Request, TmuxStatus, Turn}
 
   test "a late indicator shows permission and follows subsequent states", ctx do
     agent = start_fake(ctx, permission_requests: :ask)
@@ -26,6 +26,7 @@ defmodule TmexAgents.TmuxStatusTest do
     assert {:ok, %Turn{status: :completed}} = TmexAgents.await(turn, timeout: 10_000)
     wait_for_label(pane, "Ready")
 
+    assert {:ok, _} = Tmex.Wait.until(pane, &(Claude.classify(&1) == :ready), escapes: true)
     assert {:ok, next} = TmexAgents.send(agent, "sleep 2")
     wait_for_label(pane, "Working")
     assert {:ok, %Turn{status: :completed}} = TmexAgents.await(next, timeout: 10_000)

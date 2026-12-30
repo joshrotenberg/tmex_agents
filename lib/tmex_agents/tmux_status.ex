@@ -4,6 +4,9 @@ defmodule TmexAgents.TmuxStatus do
 
   Set `pane-border-status` in the window and use `pane_border_format/0` as
   the pane's `pane-border-format`. See the README for the tmux commands.
+  The label tracks the driver's state. `TmexAgents.send/2` still checks the
+  composer each time before typing.
+
   The publisher owns its two pane options and clears them when it stops
   while the same program is running. The format falls back to the pane
   title after a respawn and shows `Stopped` for a dead pane.
