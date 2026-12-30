@@ -114,6 +114,11 @@ Claude loads the saved conversation. The new driver starts with an empty
 turn history and follows new transcript records. Once its status is
 `:ready`, use `TmexAgents.send/2` to submit the next prompt.
 
+If Claude exits before reporting session startup, the stopped agent's
+`TmexAgents.status(resumed).exit` includes `reason: :resume_unconfirmed`
+alongside the process exit status. Check the saved ID, working directory
+and private config directory before starting another pane.
+
 ### Watch agent status
 
 `subscribe_status/1` returns a snapshot and starts listening for changes in
