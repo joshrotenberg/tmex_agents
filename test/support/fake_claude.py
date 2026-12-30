@@ -12,6 +12,7 @@ Prompts steer it:
   fail          StopFailure hook plus an API-error record
   die           exit 3 mid-turn
   nohook ...    answer with the end record only, no Stop hook
+  nohook with trailing metadata   append metadata that crosses a transcript read boundary
   silent        swallow the prompt: no record, no hook
   dialog        leave a numbered dialog on screen after answering
   anything else answer "echo: <prompt>"
@@ -162,6 +163,9 @@ def finish():
         transcript.pop()
     mid = "msg_" + uuid.uuid4().hex[:12]
     record({"type": "assistant", "message": {"id": mid, "model": "fake", "role": "assistant", "content": [{"type": "text", "text": answer}], "stop_reason": "end_turn", "usage": {"output_tokens": 3}}})
+    if text == "nohook with trailing metadata":
+        # The follower reads at most 1 MiB per poll, so it sees growth after the end record.
+        record({"type": "file-history-snapshot", "padding": "x" * (1024 * 1024)})
     transcript.append("⏺ " + answer)
     if kind != "nohook":
         hook("Stop", {"last_assistant_message": answer})
