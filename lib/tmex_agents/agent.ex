@@ -714,11 +714,17 @@ defmodule TmexAgents.Agent do
   defp check_pane(s), do: s
 
   defp exited(s, detail) do
+    detail = resume_exit_detail(s, detail)
     s = %{s | exit: detail}
     s = finish(s, :exited, {:exited, detail})
     s = emit(s, :exited, detail)
     set_status(s, :stopped)
   end
+
+  defp resume_exit_detail(%{started?: false, launch: %{resume?: true}}, detail),
+    do: Map.put_new(detail, :reason, :resume_unconfirmed)
+
+  defp resume_exit_detail(_s, detail), do: detail
 
   defp check_clients(s) do
     case Tmex.clients(s.pane) do

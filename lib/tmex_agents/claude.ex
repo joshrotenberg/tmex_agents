@@ -66,11 +66,12 @@ defmodule TmexAgents.Claude do
          :ok <- preseed(config_dir, real, Keyword.get(opts, :trust, :preseed)),
          {:ok, settings_file} <- write_settings(bridge, opts) do
       session_id = Keyword.get_lazy(opts, :session_id, &uuid4/0)
-      sid = Keyword.get(opts, :resume) || session_id
+      resume_id = Keyword.get(opts, :resume)
+      sid = resume_id || session_id
 
       argv =
         command ++
-          session_args(opts, session_id) ++
+          session_args(resume_id, session_id) ++
           opt_args(opts) ++
           [
             "--setting-sources=",
@@ -89,6 +90,7 @@ defmodule TmexAgents.Claude do
          cwd: cwd,
          realpath: real,
          config_dir: config_dir,
+         resume?: resume_id != nil,
          session_id: sid,
          session_file: session_file(config_dir, real, sid)
        }}
@@ -330,12 +332,8 @@ defmodule TmexAgents.Claude do
     end
   end
 
-  defp session_args(opts, session_id) do
-    case Keyword.get(opts, :resume) do
-      nil -> ["--session-id", session_id]
-      id -> ["--resume", id]
-    end
-  end
+  defp session_args(nil, session_id), do: ["--session-id", session_id]
+  defp session_args(resume_id, _session_id), do: ["--resume", resume_id]
 
   defp opt_args(opts) do
     mode =
