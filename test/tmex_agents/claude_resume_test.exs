@@ -3,6 +3,28 @@ defmodule TmexAgents.ClaudeResumeTest do
 
   alias TmexAgents.{Event, Status, Turn}
 
+  test "a missing saved session exits before accepting a prompt", ctx do
+    id = "11111111-2222-4333-8444-555555555555"
+    resumed = start_fake(ctx, resume: id)
+
+    assert {:error, :not_sent, {:state, state, _}} =
+             TmexAgents.send(resumed, "should stay unsent")
+
+    assert state in [:starting, :stopped]
+    assert %{session_id: ^id, session_file: path} = wait_status(resumed, :stopped)
+
+    assert %Status{
+             status: :stopped,
+             turn: nil,
+             last_turn: nil,
+             exit: %{status: 1, signal: nil, reason: :resume_unconfirmed}
+           } = TmexAgents.subscribe_status(resumed)
+
+    assert {:error, :no_turn} = TmexAgents.await(resumed)
+    assert {:error, :not_sent, {:state, :stopped, _}} = TmexAgents.send(resumed, "also unsent")
+    refute File.exists?(path)
+  end
+
   test "an explicit resume follows new turns in the saved transcript", ctx do
     original = start_fake(ctx, prompt: "before restart")
 
