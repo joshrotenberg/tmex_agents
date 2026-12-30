@@ -2,7 +2,7 @@ defmodule TmexAgents.AgentTest do
   use TmexAgents.AgentCase, async: true
 
   alias TmexAgents.Hooks.Bridge
-  alias TmexAgents.Turn
+  alias TmexAgents.{Status, Turn}
 
   test "start, send, await: answer from the Stop hook", ctx do
     a = start_fake(ctx)
@@ -119,6 +119,44 @@ defmodule TmexAgents.AgentTest do
     assert :ok = TmexAgents.respond(a, req.id, :allow_once)
     assert {:error, :unknown_request} = TmexAgents.respond(a, req.id, :allow_once)
     assert {:ok, %Turn{text: "permission: allow"}} = TmexAgents.await(t, timeout: 10_000)
+  end
+
+  test "a late status subscriber sees an open permission request and subsequent updates", ctx do
+    a = start_fake(ctx, permission_requests: :ask)
+    wait_status(a, :ready)
+    assert {:ok, %Turn{id: turn_id}} = TmexAgents.send(a, "permission")
+
+    req = wait_request(a)
+    pending = [%{id: req.id, kind: :permission, turn: turn_id}]
+
+    assert %Status{
+             status: :busy,
+             turn: %{id: ^turn_id, status: :running},
+             last_turn: nil,
+             lease: :programmatic,
+             pending: ^pending,
+             exit: nil
+           } = TmexAgents.subscribe_status(a)
+
+    refute_received {:tmex_agents_status, ^a, _}
+    assert :ok = TmexAgents.respond(a, req.id, :deny)
+
+    assert_receive {:tmex_agents_status, ^a,
+                    %Status{status: :busy, pending: [], turn: %{id: ^turn_id, status: :running}}},
+                   5_000
+
+    assert_receive {:tmex_agents_status, ^a,
+                    %Status{
+                      status: :ready,
+                      pending: [],
+                      turn: nil,
+                      last_turn: %{id: ^turn_id, status: :completed}
+                    }},
+                   10_000
+
+    assert :ok = TmexAgents.unsubscribe_status(a)
+    assert :ok = TmexAgents.yield(a)
+    refute_received {:tmex_agents_status, ^a, _}
   end
 
   defp wait_request(a, tries \\ 100) do

@@ -94,6 +94,26 @@ Defaults:
   into the private config directory, so the trust dialog never shows. With
   `trust: :dialog` the agent blocks on the dialog until a person answers.
 
+### Watch agent status
+
+`subscribe_status/1` returns a snapshot and starts listening for changes in
+one call. A subscriber joining during a turn can see any pending requests
+in its first snapshot.
+
+```elixir
+snapshot = TmexAgents.subscribe_status(agent)
+snapshot.pending # request IDs, kinds, and turn IDs
+
+receive do
+  {:tmex_agents_status, ^agent, updated} -> updated
+end
+```
+
+Each update is a full snapshot. It includes driver state, keyboard ownership,
+the active and last finished turn, pending request summaries, and pane exit
+information. Use `pending/1` for full request details and `await/2` for turn
+results. Use `unsubscribe_status/1` to stop status updates.
+
 ## Why drive the TUI
 
 Both CLIs also have structured modes (`claude -p`, stream-json, `codex exec`,
