@@ -94,6 +94,26 @@ Defaults:
   into the private config directory, so the trust dialog never shows. With
   `trust: :dialog` the agent blocks on the dialog until a person answers.
 
+### Resume a Claude conversation
+
+Save the session ID returned by `TmexAgents.info(agent).session_id` while
+the original agent is available. Once its pane has stopped, launch a fresh
+agent on a private tmux server using the same working directory and private
+Claude config directory.
+
+```elixir
+{:ok, resumed} =
+  TmexAgents.start(new_server, TmexAgents.Claude,
+    cwd: "/work/repo",
+    config_dir: "~/.local/state/tmex_agents/claude-live",
+    resume: session_id
+  )
+```
+
+Claude loads the saved conversation. The new driver starts with an empty
+turn history and follows new transcript records. Once its status is
+`:ready`, use `TmexAgents.send/2` to submit the next prompt.
+
 ### Watch agent status
 
 `subscribe_status/1` returns a snapshot and starts listening for changes in
