@@ -8,6 +8,7 @@ commands from --settings exactly as Claude Code would (payload on stdin).
 Prompts steer it:
   sleep N ...   busy for N seconds, then answer
   permission    raise a PermissionRequest hook for Write and answer with its decision
+  permission hold   wait for .fake-claude-finish-permission before finishing the turn
   fail          StopFailure hook plus an API-error record
   die           exit 3 mid-turn
   nohook ...    answer with the end record only, no Stop hook
@@ -134,6 +135,12 @@ def finish():
             except Exception:
                 pass
         answer = "permission: " + decision
+        if text == "permission hold":
+            deadline = time.monotonic() + 10
+            while not os.path.exists(".fake-claude-finish-permission"):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("test did not release the permission turn")
+                time.sleep(0.02)
     if kind == "dialog":
         # Draw the dialog before the turn ends, so the next send sees it
         # however slowly the host runs.
