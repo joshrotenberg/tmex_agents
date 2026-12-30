@@ -136,7 +136,8 @@ as the agent resumes or finishes. Stop publishing with `GenServer.stop(indicator
 
 ### Pick a worker to attach to
 
-Pass the running agents from your Elixir program to the local worker view:
+Run the picker in the terminal of your local Elixir session. Pass it the
+running agents you want to see.
 
 ```elixir
 TmexAgents.WorkerView.run([
@@ -147,7 +148,8 @@ TmexAgents.WorkerView.run([
 
 The view prints each project's workers and their current status, including
 **Waiting for permission**. Enter a worker number to attach, `r` to refresh,
-or `q` to quit. Pass `mode: :watch` for a read-only attach.
+or `q` to quit. Detaching returns control to your Elixir program. Pass
+`mode: :watch` for a read-only attach.
 
 ## Why drive the TUI
 

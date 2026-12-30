@@ -92,6 +92,10 @@ defmodule TmexAgents do
   @spec unsubscribe(agent()) :: :ok
   def unsubscribe(agent), do: GenServer.call(agent, {:unsubscribe, self()})
 
+  @doc "Read the current status snapshot."
+  @spec status(agent()) :: Status.t()
+  def status(agent), do: GenServer.call(agent, :status)
+
   @doc """
   Subscribe to status changes and return the current snapshot in one call.
 
