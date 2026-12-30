@@ -134,6 +134,23 @@ The border shows **Waiting for permission** when a request is pending,
 including when the indicator joins after the request arrived. It changes
 as the agent resumes or finishes. Stop publishing with `GenServer.stop(indicator)`.
 
+### Pick a worker to attach to
+
+Run the picker in the terminal of your local Elixir session. Pass it the
+running agents you want to see.
+
+```elixir
+TmexAgents.WorkerView.run([
+  %{project: "API", name: "Review", agent: reviewer},
+  %{project: "Web", name: "Tests", agent: tester}
+])
+```
+
+The view prints each project's workers and their current status, including
+**Waiting for permission**. Enter a worker number to attach, `r` to refresh,
+or `q` to quit. Detaching returns control to your Elixir program. Pass
+`mode: :watch` for a read-only attach.
+
 ## Why drive the TUI
 
 Both CLIs also have structured modes (`claude -p`, stream-json, `codex exec`,

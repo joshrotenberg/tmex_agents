@@ -187,6 +187,8 @@ defmodule TmexAgents.Agent do
     {:reply, :ok, %{s | subscribers: remove_subscriber(s.subscribers, pid)}}
   end
 
+  defp call(:status, _from, s), do: {:reply, status(s), s}
+
   defp call({:subscribe_status, pid}, _from, s) do
     {:reply, status(s), %{s | status_subscribers: add_subscriber(s.status_subscribers, pid)}}
   end
