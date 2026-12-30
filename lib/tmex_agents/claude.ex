@@ -26,6 +26,8 @@ defmodule TmexAgents.Claude do
       trust dialog blocks the agent until someone answers it.
     * `:env` - extra environment (for example `ANTHROPIC_API_KEY`). Sensitive.
     * `:settings` - extra settings merged into the `--settings` file.
+    * `:mcp_servers` - a map of MCP server definitions (name to `command`,
+      `args`, `env`) passed with `--strict-mcp-config`; default none.
     * `:command` - the program as a list, default `["claude"]` (tests use a fake).
     * `:check_version` - probe `--version` and refuse versions outside
       `versions/0` (default `true`; `false` skips the probe).
@@ -74,7 +76,7 @@ defmodule TmexAgents.Claude do
             "--setting-sources=",
             "--strict-mcp-config",
             "--mcp-config",
-            ~s({"mcpServers":{}}),
+            mcp_config(opts),
             "--settings",
             settings_file
           ] ++ prompt_args(opts)
@@ -322,6 +324,12 @@ defmodule TmexAgents.Claude do
          do: {:ok, file}
   end
 
+  defp mcp_config(opts) do
+    case Keyword.get(opts, :mcp_servers, %{}) do
+      servers when is_map(servers) -> JSON.encode!(%{"mcpServers" => servers})
+    end
+  end
+
   defp session_args(opts, session_id) do
     case Keyword.get(opts, :resume) do
       nil -> ["--session-id", session_id]
@@ -475,7 +483,7 @@ defmodule TmexAgents.Claude do
   defp rule_below?(rows, i, n) do
     rows
     |> Enum.slice((i + 1)..min(i + 40, n - 1)//1)
-    |> Enum.drop_while(&String.starts_with?(&1, "  "))
+    |> Enum.drop_while(&(String.starts_with?(&1, "  ") or String.trim(&1) == ""))
     |> List.first()
     |> then(&(&1 != nil and Screen.rule?(&1)))
   end
