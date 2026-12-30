@@ -35,7 +35,8 @@ def opt(name):
             return a.split("=", 1)[1]
     return None
 
-session_id = opt("--resume") or opt("--session-id") or str(uuid.uuid4())
+resume_id = opt("--resume")
+session_id = resume_id or opt("--session-id") or str(uuid.uuid4())
 settings = json.load(open(opt("--settings"))) if opt("--settings") else {}
 cfg = os.environ.get("CLAUDE_CONFIG_DIR", os.path.expanduser("~/.fake-claude"))
 cwd = os.path.realpath(os.getcwd())
@@ -50,6 +51,12 @@ busy = None          # dict: until, prompt, kind
 dialog = False
 last_ctrl_c = 0.0
 parent = None
+
+# Continue the existing transcript's record chain on an explicit resume.
+if resume_id:
+    with open(session_file, encoding="utf-8") as history:
+        for line in history:
+            parent = json.loads(line)["uuid"]
 
 def record(obj):
     global parent
@@ -168,7 +175,7 @@ def main():
     tty.setraw(fd)
     out.write("\x1b[?1049h\x1b[?2004h")
     try:
-        hook("SessionStart", {"source": "resume" if opt("--resume") else "startup", "model": opt("--model") or "fake"})
+        hook("SessionStart", {"source": "resume" if resume_id else "startup", "model": opt("--model") or "fake"})
         draw()
         if prompt:
             submit(prompt)
