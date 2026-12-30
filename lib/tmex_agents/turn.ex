@@ -2,9 +2,13 @@ defmodule TmexAgents.Turn do
   @moduledoc """
   One prompt and its answer.
 
+  A first prompt on resume starts as `:queued` while the driver verifies
+  the session and waits for a ready composer.
   `status` moves `:sending` -> `:submitted` -> `:running` and ends in one of
   `:completed`, `:interrupted`, `:failed`, `:exited`, `:stalled`, `:stopped`
   or `:indeterminate`. Only `:completed` carries `text` as the answer.
+  A resumed first prompt that could not be submitted has `:failed` status
+  with a `{:not_sent, reason}` or `{:not_submitted, reason}` error.
 
   `origin` is `:api` for a turn this library sent, `:host` for one the CLI
   started on its own (a finished background task), and `:human` for one a
@@ -25,7 +29,8 @@ defmodule TmexAgents.Turn do
             ended_at: nil
 
   @type status ::
-          :sending
+          :queued
+          | :sending
           | :submitted
           | :running
           | :completed
@@ -53,5 +58,5 @@ defmodule TmexAgents.Turn do
 
   @doc "True once the turn has ended."
   @spec done?(t()) :: boolean()
-  def done?(%__MODULE__{status: s}), do: s not in [:sending, :submitted, :running]
+  def done?(%__MODULE__{status: s}), do: s not in [:queued, :sending, :submitted, :running]
 end

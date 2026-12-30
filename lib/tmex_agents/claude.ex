@@ -14,7 +14,8 @@ defmodule TmexAgents.Claude do
       `--permission-mode default` and surfaces prompts as `TmexAgents.Request`s
       through the PermissionRequest hook.
     * `:permission_mode` - override the mode chosen from `:permission_requests`.
-    * `:prompt` - the first prompt, passed after `--`; the first turn needs no typing.
+    * `:prompt` - the first prompt. For a new session Claude receives it after
+      `--`. For a resume the driver sends it once the session and composer are ready.
     * `:session_id` - a UUID; default: generated. `:resume` - a session id to resume.
     * `:config_dir` - the private `CLAUDE_CONFIG_DIR`. Default:
       `$XDG_STATE_HOME/tmex_agents/claude-live` (else `~/.local/state/tmex_agents/claude-live`).
@@ -80,7 +81,7 @@ defmodule TmexAgents.Claude do
             mcp_config(opts),
             "--settings",
             settings_file
-          ] ++ prompt_args(opts)
+          ] ++ prompt_args(opts, resume_id)
 
       {:ok,
        %{
@@ -355,12 +356,14 @@ defmodule TmexAgents.Claude do
     end
   end
 
-  defp prompt_args(opts) do
+  defp prompt_args(opts, nil) do
     case Keyword.get(opts, :prompt) do
       nil -> []
       p -> ["--", p]
     end
   end
+
+  defp prompt_args(_opts, _resume_id), do: []
 
   defp env(opts, config_dir) do
     %{

@@ -65,6 +65,13 @@ defmodule TmexAgents.ClaudeLaunchTest do
     assert Enum.take(argv, -2) == ["--", "-starts with dash"]
   end
 
+  test "resume does not put the optional prompt in argv", ctx do
+    id = "11111111-2222-4333-8444-555555555555"
+    assert {:ok, %{argv: [_, "--resume", ^id | args]}} = launch(ctx, resume: id, prompt: "later")
+    refute "--" in args
+    refute "later" in args
+  end
+
   test "mcp_servers: passed as the --mcp-config JSON, none by default", ctx do
     {:ok, l} = launch(ctx, [])
     assert after_flag(l.argv, "--mcp-config") |> JSON.decode!() == %{"mcpServers" => %{}}

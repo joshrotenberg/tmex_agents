@@ -116,6 +116,10 @@ new transcript records. A different ID blocks the agent with
 `:resume_session_mismatch`. Once its status is `:ready`, use
 `TmexAgents.send/2` to submit the next prompt.
 
+You can also pass `prompt:` to `TmexAgents.start/3` with `resume:`. The
+driver waits for the matching session ID and a ready composer, then makes
+one guarded send. Use `TmexAgents.await(resumed)` for the turn's outcome.
+
 If Claude exits before reporting session startup, the stopped agent's
 `TmexAgents.status(resumed).exit` includes `reason: :resume_unconfirmed`
 alongside the process exit status. Check the saved ID, working directory
