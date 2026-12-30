@@ -208,8 +208,9 @@ Differences from the draft above:
 - **Clean boundary.** Before a send the follower re-reads the file for up to
   1.5 s if it still shows an open turn, because the Stop hook can arrive
   just before the end record is written.
-- **End of turn from the file** waits 400 ms of file quiet after the
-  `end_turn` record unless the Stop hook ends it first (C6).
+- **End of turn from the file** waits 400 ms without observed file growth
+  after the `end_turn` record unless the Stop hook ends it first (C6).
+  Later appends restart the wait. Both waits use monotonic time.
 - **Stall timeout** default 15 minutes without file growth or hooks, not
   counted while a request is pending.
 - **`--disable-slash-commands` is not passed**: it removes the slash commands
