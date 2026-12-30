@@ -20,7 +20,7 @@ defmodule TmexAgents do
       {:ok, %TmexAgents.Turn{status: :completed, text: text}} = TmexAgents.await(agent)
   """
 
-  alias TmexAgents.{Agent, Request, Turn}
+  alias TmexAgents.{Agent, Request, Status, Turn}
 
   @type agent :: pid()
   @type send_error :: {:error, :not_sent | :not_submitted | :indeterminate, term()}
@@ -91,6 +91,20 @@ defmodule TmexAgents do
   @doc "Stop receiving events."
   @spec unsubscribe(agent()) :: :ok
   def unsubscribe(agent), do: GenServer.call(agent, {:unsubscribe, self()})
+
+  @doc """
+  Subscribe to status changes and return the current snapshot in one call.
+
+  Subsequent changes arrive as `{:tmex_agents_status, agent, %TmexAgents.Status{}}`
+  messages in the caller's mailbox. Each update is a full snapshot.
+  This subscription is independent of `subscribe/1`.
+  """
+  @spec subscribe_status(agent()) :: Status.t()
+  def subscribe_status(agent), do: GenServer.call(agent, {:subscribe_status, self()})
+
+  @doc "Stop receiving status updates. Messages already in the mailbox remain."
+  @spec unsubscribe_status(agent()) :: :ok
+  def unsubscribe_status(agent), do: GenServer.call(agent, {:unsubscribe_status, self()})
 
   @doc """
   A shell command that attaches a person: `:write` (default) or `:watch`

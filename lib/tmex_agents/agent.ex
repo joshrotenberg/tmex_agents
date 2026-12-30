@@ -19,7 +19,7 @@ defmodule TmexAgents.Agent do
   use GenServer, restart: :temporary
   require Logger
 
-  alias TmexAgents.{Event, Follower, Hooks.Bridge, Request, Send, Turn}
+  alias TmexAgents.{Event, Follower, Hooks.Bridge, Request, Send, Status, Turn}
 
   @ready_hold_ms 1_500
   @tick_ms 200
@@ -73,6 +73,7 @@ defmodule TmexAgents.Agent do
         delivery_timer: nil,
         requests: %{},
         subscribers: %{},
+        status_subscribers: %{},
         writable: 0,
         tick: 0,
         last_activity: now,
@@ -115,7 +116,9 @@ defmodule TmexAgents.Agent do
   ## Calls
 
   @impl true
-  def handle_call(:info, _from, s) do
+  def handle_call(message, from, s), do: message |> call(from, s) |> publish_status(s)
+
+  defp call(:info, _from, s) do
     {:reply,
      %{
        status: s.status,
@@ -132,7 +135,7 @@ defmodule TmexAgents.Agent do
      }, s}
   end
 
-  def handle_call({:send, text, kind}, from, s) do
+  defp call({:send, text, kind}, from, s) do
     with :ok <- check_text(text, kind),
          :ok <- check_ready(s),
          {:ok, s} <- clean_boundary(s) do
@@ -143,7 +146,7 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  def handle_call({:await, id}, from, s) do
+  defp call({:await, id}, from, s) do
     case find_turn(s, id) do
       nil ->
         {:reply, {:error, :no_turn}, s}
@@ -153,12 +156,9 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  def handle_call(:pending, _from, s) do
-    {:reply, {:ok, s.requests |> Map.values() |> Enum.map(& &1.request) |> Enum.sort_by(& &1.at)},
-     s}
-  end
+  defp call(:pending, _from, s), do: {:reply, {:ok, pending_requests(s)}, s}
 
-  def handle_call({:respond, id, decision}, _from, s) do
+  defp call({:respond, id, decision}, _from, s) do
     case Map.pop(s.requests, id) do
       {nil, _} ->
         {:reply, {:error, :unknown_request}, s}
@@ -179,26 +179,27 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  def handle_call({:subscribe, pid}, _from, s) do
-    if Map.has_key?(s.subscribers, pid) do
-      {:reply, :ok, s}
-    else
-      {:reply, :ok, %{s | subscribers: Map.put(s.subscribers, pid, Process.monitor(pid))}}
-    end
+  defp call({:subscribe, pid}, _from, s) do
+    {:reply, :ok, %{s | subscribers: add_subscriber(s.subscribers, pid)}}
   end
 
-  def handle_call({:unsubscribe, pid}, _from, s) do
-    case Map.pop(s.subscribers, pid) do
-      {nil, _} -> {:reply, :ok, s}
-      {mon, rest} -> Process.demonitor(mon, [:flush]) && {:reply, :ok, %{s | subscribers: rest}}
-    end
+  defp call({:unsubscribe, pid}, _from, s) do
+    {:reply, :ok, %{s | subscribers: remove_subscriber(s.subscribers, pid)}}
   end
 
-  def handle_call({:attach_command, mode}, _from, s) do
+  defp call({:subscribe_status, pid}, _from, s) do
+    {:reply, status(s), %{s | status_subscribers: add_subscriber(s.status_subscribers, pid)}}
+  end
+
+  defp call({:unsubscribe_status, pid}, _from, s) do
+    {:reply, :ok, %{s | status_subscribers: remove_subscriber(s.status_subscribers, pid)}}
+  end
+
+  defp call({:attach_command, mode}, _from, s) do
     {:reply, Tmex.attach_command(s.pane, readonly: mode == :watch), s}
   end
 
-  def handle_call(:interrupt, _from, s) do
+  defp call(:interrupt, _from, s) do
     if s.status == :stopped do
       {:reply, {:error, :not_sent, :stopped}, s}
     else
@@ -206,7 +207,7 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  def handle_call(:yield, _from, s) do
+  defp call(:yield, _from, s) do
     cond do
       s.pending_send != nil -> {:reply, {:error, :sending}, s}
       s.status == :stopped -> {:reply, {:error, :stopped}, s}
@@ -214,7 +215,7 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  def handle_call(:reclaim, _from, %{status: :yielded} = s) do
+  defp call(:reclaim, _from, %{status: :yielded} = s) do
     s = %{s | lease: :reconciling} |> read_file()
 
     with :ok <- if(s.turn || s.follower.open_turn?, do: {:error, :turn_open}, else: :ok),
@@ -227,9 +228,9 @@ defmodule TmexAgents.Agent do
     end
   end
 
-  def handle_call(:reclaim, _from, s), do: {:reply, {:error, {:not_yielded, s.status}}, s}
+  defp call(:reclaim, _from, s), do: {:reply, {:error, {:not_yielded, s.status}}, s}
 
-  def handle_call(:stop, _from, s) do
+  defp call(:stop, _from, s) do
     s = finish(s, :stopped, :stopped)
     s = shutdown_pane(s)
     {:stop, :normal, :ok, set_status(s, :stopped)}
@@ -351,7 +352,9 @@ defmodule TmexAgents.Agent do
   ## Info: hooks, task results, ticks
 
   @impl true
-  def handle_info({:hook, conn, ref, event, payload, _pane}, s) do
+  def handle_info(message, s), do: message |> receive_info(s) |> publish_status(s)
+
+  defp receive_info({:hook, conn, ref, event, payload, _pane}, s) do
     events = s.handler.hook_event(event, payload)
 
     s =
@@ -365,27 +368,32 @@ defmodule TmexAgents.Agent do
     {:noreply, s |> touch() |> apply_events(events)}
   end
 
-  def handle_info({ref, outcome}, %{pending_send: %{ref: ref}} = s) do
+  defp receive_info({ref, outcome}, %{pending_send: %{ref: ref}} = s) do
     Process.demonitor(ref, [:flush])
     {:noreply, send_done(s, outcome)}
   end
 
-  def handle_info({:DOWN, ref, :process, _, reason}, %{pending_send: %{ref: ref}} = s) do
+  defp receive_info({:DOWN, ref, :process, _, reason}, %{pending_send: %{ref: ref}} = s) do
     {:noreply, send_done(s, {:error, :indeterminate, {:send_crashed, reason}})}
   end
 
-  def handle_info({:DOWN, _mon, :process, pid, _}, s) do
-    {:noreply, %{s | subscribers: Map.delete(s.subscribers, pid)}}
+  defp receive_info({:DOWN, _mon, :process, pid, _}, s) do
+    {:noreply,
+     %{
+       s
+       | subscribers: Map.delete(s.subscribers, pid),
+         status_subscribers: Map.delete(s.status_subscribers, pid)
+     }}
   end
 
-  def handle_info({:delivery_timeout, id}, %{turn: %Turn{id: id, status: :submitted}} = s) do
+  defp receive_info({:delivery_timeout, id}, %{turn: %Turn{id: id, status: :submitted}} = s) do
     s = reply_pending(s, {:error, :indeterminate, :no_delivery_proof})
     {:noreply, s |> finish(:indeterminate, :indeterminate) |> block(:no_delivery_proof)}
   end
 
-  def handle_info({:delivery_timeout, _}, s), do: {:noreply, s}
+  defp receive_info({:delivery_timeout, _}, s), do: {:noreply, s}
 
-  def handle_info(:tick, s) do
+  defp receive_info(:tick, s) do
     s = %{s | tick: s.tick + 1}
     s = s |> read_file() |> settle_end() |> check_pane() |> check_screen() |> check_stall()
 
@@ -393,8 +401,8 @@ defmodule TmexAgents.Agent do
     {:noreply, s}
   end
 
-  def handle_info({:EXIT, _, _}, s), do: {:noreply, s}
-  def handle_info(_, s), do: {:noreply, s}
+  defp receive_info({:EXIT, _, _}, s), do: {:noreply, s}
+  defp receive_info(_, s), do: {:noreply, s}
 
   @impl true
   def terminate(_reason, s) do
@@ -853,6 +861,75 @@ defmodule TmexAgents.Agent do
           %{s | exit: %{status: nil, signal: :killed}}
         end
     end
+  end
+
+  ## Status subscriptions
+
+  defp add_subscriber(subscribers, pid),
+    do: Map.put_new_lazy(subscribers, pid, fn -> Process.monitor(pid) end)
+
+  defp remove_subscriber(subscribers, pid) do
+    case Map.pop(subscribers, pid) do
+      {nil, rest} ->
+        rest
+
+      {monitor, rest} ->
+        Process.demonitor(monitor, [:flush])
+        rest
+    end
+  end
+
+  # Publish after a callback has applied all changes, so a snapshot cannot
+  # show a finished turn alongside requests that were cleared with it.
+  defp publish_status({:reply, _, next} = result, previous),
+    do: notify_status(result, previous, next)
+
+  defp publish_status({:noreply, next} = result, previous),
+    do: notify_status(result, previous, next)
+
+  defp publish_status({:stop, _, _, next} = result, previous),
+    do: notify_status(result, previous, next)
+
+  defp notify_status(result, _, %{status_subscribers: subscribers})
+       when map_size(subscribers) == 0,
+       do: result
+
+  defp notify_status(result, previous, next) do
+    snapshot = status(next)
+
+    if snapshot != status(previous) do
+      Enum.each(next.status_subscribers, fn {pid, _} ->
+        send(pid, {:tmex_agents_status, self(), snapshot})
+      end)
+    end
+
+    result
+  end
+
+  defp status(s) do
+    %Status{
+      status: s.status,
+      block: block_summary(s.block),
+      lease: s.lease,
+      pane: s.pane,
+      session_id: s.launch.session_id,
+      turn: turn_summary(s.turn),
+      last_turn: turn_summary(List.first(s.turns)),
+      pending: Enum.map(pending_requests(s), &Map.take(&1, [:id, :kind, :turn])),
+      writable_clients: s.writable,
+      exit: s.exit
+    }
+  end
+
+  defp block_summary({:dialog, kind, _}), do: {:dialog, kind}
+  defp block_summary({kind, _}), do: kind
+  defp block_summary(reason), do: reason
+
+  defp turn_summary(nil), do: nil
+  defp turn_summary(%Turn{id: id, status: status}), do: %{id: id, status: status}
+
+  defp pending_requests(s) do
+    s.requests |> Map.values() |> Enum.map(& &1.request) |> Enum.sort_by(& &1.at)
   end
 
   ## Helpers
