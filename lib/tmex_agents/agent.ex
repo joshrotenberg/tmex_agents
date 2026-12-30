@@ -527,7 +527,7 @@ defmodule TmexAgents.Agent do
   defp apply_event(s, %Event{type: :end_turn, data: d}) do
     case s.turn do
       %Turn{status: :running} ->
-        put_meta(s, :end, {d.message_id, d.usage, now()})
+        put_meta(s, :end, {d.message_id, d.usage, System.monotonic_time(:millisecond)})
 
       _ ->
         s
@@ -545,7 +545,7 @@ defmodule TmexAgents.Agent do
         cond do
           s.turn == nil -> s
           s.tmeta.end != nil -> finish(s, :completed, d.text)
-          true -> put_meta(s, :stop, {d.text, now()})
+          true -> put_meta(s, :stop, {d.text, System.monotonic_time(:millisecond)})
         end
 
       _ ->
@@ -743,7 +743,7 @@ defmodule TmexAgents.Agent do
   # An end record ends the turn once the file has been quiet for a moment,
   # unless the Stop hook ended it first (C6 "hold the end briefly").
   defp settle_end(%{turn: %Turn{}, tmeta: %{stop: {text, at}}} = s) do
-    if s.tmeta.end != nil or now() - at >= @stop_hold_ms,
+    if s.tmeta.end != nil or System.monotonic_time(:millisecond) - at >= @stop_hold_ms,
       do: finish(s, :completed, text),
       else: s
   end
@@ -751,7 +751,8 @@ defmodule TmexAgents.Agent do
   defp settle_end(%{turn: %Turn{}} = s) do
     case s.tmeta.end do
       {mid, _usage, at} ->
-        quiet? = now() - at >= @settle_end_ms and (s.follower.grew_at || 0) <= mono_of(at)
+        quiet_since = max(at, s.follower.grew_at || at)
+        quiet? = System.monotonic_time(:millisecond) - quiet_since >= @settle_end_ms
         if quiet?, do: finish(s, :completed, file_text(s, mid)), else: s
 
       nil ->
@@ -760,9 +761,6 @@ defmodule TmexAgents.Agent do
   end
 
   defp settle_end(s), do: s
-
-  # grew_at is monotonic; turn stamps are system time. Compare durations.
-  defp mono_of(sys_ms), do: System.monotonic_time(:millisecond) - (now() - sys_ms)
 
   defp check_pane(%{exit: nil} = s) do
     if rem(s.tick, 3) == 0 do

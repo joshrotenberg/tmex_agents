@@ -1,6 +1,7 @@
 defmodule TmexAgents.AgentTest do
   use TmexAgents.AgentCase, async: true
 
+  alias TmexAgents.Event
   alias TmexAgents.Hooks.Bridge
   alias TmexAgents.{Status, Turn}
 
@@ -95,6 +96,24 @@ defmodule TmexAgents.AgentTest do
 
     assert {:ok, %Turn{status: :completed, text: "echo: nohook please"}} =
              TmexAgents.await(t, timeout: 10_000)
+  end
+
+  test "a transcript-only turn completes after later metadata has been read", ctx do
+    a = start_fake(ctx)
+    wait_status(a, :ready)
+    assert :ok = TmexAgents.subscribe(a)
+    prompt = "nohook with trailing metadata"
+    answer = "echo: " <> prompt
+    assert {:ok, %Turn{id: id} = turn} = TmexAgents.send(a, prompt)
+
+    assert {:ok, %Turn{status: :completed, text: ^answer, usage: %{"output_tokens" => 3}}} =
+             TmexAgents.await(turn, timeout: 5_000)
+
+    assert %Status{status: :ready, turn: nil, last_turn: %{id: ^id, status: :completed}} =
+             TmexAgents.status(a)
+
+    assert [%Event{type: :result, turn: ^id, data: %{text: ^answer}}] =
+             a |> events() |> Enum.filter(&Event.terminal?/1)
   end
 
   test "StopFailure fails the turn", ctx do
