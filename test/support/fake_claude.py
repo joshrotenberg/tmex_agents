@@ -36,7 +36,10 @@ def opt(name):
     return None
 
 resume_id = opt("--resume")
-session_id = resume_id or opt("--session-id") or str(uuid.uuid4())
+if resume_id:
+    session_id = os.environ.get("TMEX_FAKE_RESUME_SESSION_ID", resume_id)
+else:
+    session_id = opt("--session-id") or str(uuid.uuid4())
 settings = json.load(open(opt("--settings"))) if opt("--settings") else {}
 cfg = os.environ.get("CLAUDE_CONFIG_DIR", os.path.expanduser("~/.fake-claude"))
 cwd = os.path.realpath(os.getcwd())

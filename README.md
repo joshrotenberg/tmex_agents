@@ -110,9 +110,11 @@ Claude config directory.
   )
 ```
 
-Claude loads the saved conversation. The new driver starts with an empty
-turn history and follows new transcript records. Once its status is
-`:ready`, use `TmexAgents.send/2` to submit the next prompt.
+Claude loads the saved conversation. The driver's turn history starts
+empty. It checks the session ID in Claude's startup hook before reading
+new transcript records. A different ID blocks the agent with
+`:resume_session_mismatch`. Once its status is `:ready`, use
+`TmexAgents.send/2` to submit the next prompt.
 
 If Claude exits before reporting session startup, the stopped agent's
 `TmexAgents.status(resumed).exit` includes `reason: :resume_unconfirmed`

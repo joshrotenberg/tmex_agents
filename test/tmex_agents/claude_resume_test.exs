@@ -25,6 +25,53 @@ defmodule TmexAgents.ClaudeResumeTest do
     refute File.exists?(path)
   end
 
+  test "a resume that opens a different session blocks input and transcript following", ctx do
+    other = start_fake(ctx, prompt: "history from a different session")
+    assert {:ok, %Turn{status: :completed}} = TmexAgents.await(other, timeout: 10_000)
+    %{session_id: other_id, session_file: other_path} = TmexAgents.info(other)
+    assert :ok = TmexAgents.stop(other)
+    other_history = File.read!(other_path)
+
+    requested = "11111111-2222-4333-8444-555555555555"
+
+    resumed =
+      start_fake(ctx,
+        resume: requested,
+        env: %{"TMEX_FAKE_RESUME_SESSION_ID" => other_id}
+      )
+
+    assert %{
+             pane: pane,
+             block: :resume_session_mismatch,
+             session_id: ^requested,
+             session_file: path
+           } = wait_status(resumed, :blocked)
+
+    assert {:ok, _} =
+             Tmex.Wait.until(pane, fn screen ->
+               Enum.any?(screen.rows, &String.contains?(&1, "❯"))
+             end)
+
+    assert %Status{status: :blocked, block: :resume_session_mismatch, turn: nil, last_turn: nil} =
+             TmexAgents.subscribe_status(resumed)
+
+    assert {:error, :not_sent, {:state, :blocked, :resume_session_mismatch}} =
+             TmexAgents.send(resumed, "keep this prompt unsent")
+
+    assert {:error, :not_sent, {:state, :blocked, :resume_session_mismatch}} =
+             TmexAgents.command(resumed, "/compact")
+
+    assert {:error, :not_sent, :resume_unconfirmed} = TmexAgents.interrupt(resumed)
+    assert {:error, :resume_session_mismatch} = TmexAgents.yield(resumed)
+    assert {:error, :resume_unconfirmed} = TmexAgents.reclaim(resumed)
+    assert {:error, :no_turn} = TmexAgents.await(resumed)
+    assert :ok = TmexAgents.stop(resumed)
+
+    assert path != other_path
+    refute File.exists?(path)
+    assert File.read!(other_path) == other_history
+  end
+
   test "an explicit resume follows new turns in the saved transcript", ctx do
     original = start_fake(ctx, prompt: "before restart")
 
